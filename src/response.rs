@@ -58,8 +58,16 @@ pub struct EmptyResponseProcessor;
 impl ResponseProcessor for EmptyResponseProcessor {
     type Output = ();
 
-    async fn from_response(_: reqwest::Response) -> Result<()> {
-        Ok(())
+    async fn from_response(resp: reqwest::Response) -> Result<()> {
+        let status_code = resp.status();
+        if status_code.is_success() {
+            Ok(())
+        } else {
+            Err(Error::ApiError {
+                status_code,
+                message: None,
+            })
+        }
     }
 }
 
