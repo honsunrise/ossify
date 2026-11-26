@@ -217,6 +217,11 @@ impl RrsaCredentialsProvider {
     /// `ALIBABA_CLOUD_CREDENTIALS_REFRESH_SKEW_SECONDS` are also read when
     /// present; if absent or unparseable the built-in defaults are used.
     pub fn from_env(http_client: reqwest::Client) -> Option<Self> {
+        let builder = Self::builder_from_env()?;
+        builder.http_client(http_client).build().ok()
+    }
+
+    pub(super) fn builder_from_env() -> Option<RrsaCredentialsProviderBuilder> {
         let role_arn = env::var("ALIBABA_CLOUD_ROLE_ARN")
             .ok()
             .filter(|s| !s.is_empty())?;
@@ -230,8 +235,7 @@ impl RrsaCredentialsProvider {
         let mut builder = Self::builder()
             .role_arn(role_arn)
             .oidc_provider_arn(oidc_provider_arn)
-            .oidc_token_file_path(oidc_token_file)
-            .http_client(http_client);
+            .oidc_token_file_path(oidc_token_file);
 
         if let Ok(name) = env::var("ALIBABA_CLOUD_ROLE_SESSION_NAME")
             && !name.is_empty()
@@ -264,7 +268,7 @@ impl RrsaCredentialsProvider {
             builder = builder.refresh_skew(Duration::from_secs(secs));
         }
 
-        builder.build().ok()
+        Some(builder)
     }
 }
 

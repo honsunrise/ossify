@@ -161,7 +161,7 @@ where
             write!(&mut credential_header, ",AdditionalHeaders={canonical_additional_headers_str}")?;
         }
         write!(&mut credential_header, ",Signature={signature}")?;
-        let authorization = HeaderValue::from_str(&credential_header).expect("invalid Authorization");
+        let authorization = HeaderValue::from_str(&credential_header)?;
         let headers = request.headers_mut();
         headers.append(AUTHORIZATION, authorization);
     }

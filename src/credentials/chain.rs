@@ -95,14 +95,13 @@ impl DefaultCredentialsChainBuilder {
     }
 
     pub fn build(self) -> DefaultCredentialsChain {
+        let Some(builder) = RrsaCredentialsProvider::builder_from_env() else {
+            return DefaultCredentialsChain::from_rrsa(None);
+        };
+
         let http_client = self.http_client.unwrap_or_default();
-        let mut chain = CredentialsChain::new().push("environment", EnvironmentCredentialsProvider::new());
-
-        if let Some(rrsa) = RrsaCredentialsProvider::from_env(http_client) {
-            chain = chain.push("rrsa", rrsa);
-        }
-
-        DefaultCredentialsChain { inner: chain }
+        let rrsa = builder.http_client(http_client).build().ok();
+        DefaultCredentialsChain::from_rrsa(rrsa)
     }
 }
 
@@ -122,6 +121,28 @@ impl DefaultCredentialsChain {
     /// Returns a builder for fine-grained configuration of the default chain.
     pub fn builder() -> DefaultCredentialsChainBuilder {
         DefaultCredentialsChainBuilder::new()
+    }
+
+    // Only build an STS client if the environment configures RRSA.
+    pub(crate) fn try_with_sts_client(
+        build_http_client: impl FnOnce() -> Result<reqwest::Client>,
+    ) -> Result<Self> {
+        let Some(builder) = RrsaCredentialsProvider::builder_from_env() else {
+            return Ok(Self::from_rrsa(None));
+        };
+
+        let http_client = build_http_client()?;
+        let rrsa = builder.http_client(http_client).build()?;
+        Ok(Self::from_rrsa(Some(rrsa)))
+    }
+
+    fn from_rrsa(rrsa: Option<RrsaCredentialsProvider>) -> Self {
+        let environment = EnvironmentCredentialsProvider::new();
+        let mut chain = CredentialsChain::new().push("environment", environment);
+        if let Some(rrsa) = rrsa {
+            chain = chain.push("rrsa", rrsa);
+        }
+        Self { inner: chain }
     }
 }
 

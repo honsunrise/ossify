@@ -271,7 +271,7 @@ where
         let request = self.prepare_request(ops, false, None).await?;
 
         // Send the request
-        trace!("Sending request: {request:?}");
+        trace!(method = %request.method(), "Sending OSS request");
         let resp = self.http_client.execute(request).await?;
 
         // Parse the response
@@ -420,12 +420,6 @@ impl ClientBuilder {
             .bucket
             .ok_or_else(|| Error::InvalidArgument("bucket is required".to_string()))?;
 
-        // Build HTTP client
-        let http_client = reqwest::Client::builder()
-            .default_headers(self.config.default_headers)
-            .timeout(self.config.http_timeout)
-            .build()?;
-
         // Parse endpoint URL
         let endpoint_url = Url::parse(&endpoint)?;
         let raw_internal_host = endpoint_authority(&endpoint_url)?;
@@ -436,6 +430,13 @@ impl ClientBuilder {
         let public_endpoint_url = Url::parse(public_endpoint_str)?;
         let raw_public_host = endpoint_authority(&public_endpoint_url)?;
         let raw_public_scheme = public_endpoint_url.scheme().to_owned();
+
+        let http_timeout = self.config.http_timeout;
+        let http_client_builder = |headers| {
+            reqwest::Client::builder()
+                .default_headers(headers)
+                .timeout(http_timeout)
+        };
 
         // Resolve credentials provider:
         // 1. explicit provider wins
@@ -453,11 +454,22 @@ impl ClientBuilder {
                     };
                     DynCredentialsProvider::new(provider)
                 },
-                _ => DynCredentialsProvider::new(DefaultCredentialsChain::with_http_client(
-                    http_client.clone(),
-                )),
+                _ => {
+                    let build_sts_client = || {
+                        let headers = self.config.default_headers.clone();
+                        http_client_builder(headers).build().map_err(Error::from)
+                    };
+
+                    let chain = DefaultCredentialsChain::try_with_sts_client(build_sts_client)?;
+                    DynCredentialsProvider::new(chain)
+                },
             }
         };
+
+        // Do not replay credential-bearing OSS requests at redirect targets.
+        let http_client = http_client_builder(self.config.default_headers)
+            .redirect(reqwest::redirect::Policy::none())
+            .build()?;
 
         Ok(Client {
             region,
@@ -547,5 +559,76 @@ mod tests {
 
         assert_eq!(request.url().as_str(), "http://127.0.0.1:9000/test-bucket/");
         assert_eq!(request.headers().get(HOST).unwrap().to_str().unwrap(), "127.0.0.1:9000");
+    }
+
+    #[tokio::test]
+    async fn delete_object_checks_status_without_following_redirects() {
+        use http::StatusCode;
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
+
+        use crate::ops::object::base::DeleteObjectOperations as _;
+
+        for (status, response) in [
+            (StatusCode::NO_CONTENT, "HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n"),
+            (
+                StatusCode::FORBIDDEN,
+                "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            ),
+            (
+                StatusCode::TEMPORARY_REDIRECT,
+                "HTTP/1.1 307 Temporary Redirect\r\nLocation: /elsewhere\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            ),
+        ] {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let client = Client::builder()
+                .endpoint(format!("http://{}", listener.local_addr().unwrap()))
+                .region("cn-hangzhou")
+                .bucket("test-bucket")
+                .url_style(UrlStyle::Path)
+                .http_timeout(Duration::from_secs(2))
+                .access_key_id("test-ak")
+                .access_key_secret("test-sk")
+                .build()
+                .unwrap();
+            let server = tokio::spawn(async move {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let mut request = tokio::io::BufReader::new(&mut stream);
+                let mut line = Vec::new();
+                loop {
+                    line.clear();
+                    assert_ne!(request.read_until(b'\n', &mut line).await.unwrap(), 0);
+                    if line == b"\r\n" {
+                        break;
+                    }
+                }
+                stream.write_all(response.as_bytes()).await.unwrap();
+            });
+            let result = client.delete_object("test-key", None).await;
+            server.await.unwrap();
+            if status.is_success() {
+                result.unwrap();
+            } else {
+                assert!(
+                    matches!(result, Err(Error::ApiError { status_code, .. }) if status_code == status),
+                    "{result:?}"
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn invalid_authorization_value_returns_a_signing_error() {
+        let client = Client::builder()
+            .endpoint("https://example.test")
+            .region("cn-hangzhou")
+            .bucket("test-bucket")
+            .access_key_id("invalid\nkey")
+            .access_key_secret("test-sk")
+            .build()
+            .unwrap();
+        let result = client.prepare_request(TestOps, false, None).await;
+        assert!(
+            matches!(result, Err(Error::Unexpected(error)) if error.is::<http::header::InvalidHeaderValue>())
+        );
     }
 }
