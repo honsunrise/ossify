@@ -1,33 +1,45 @@
 //! Vector Bucket operations (JSON-based, dedicated `oss-vectors` endpoint).
 //!
-//! All APIs in this tree target a completely separate endpoint family
-//! (`{region}.oss-vectors.aliyuncs.com`), use `application/json` bodies with
-//! camelCase field names (except the bucket-info responses, which preserve
-//! the PascalCase scheme from legacy OSS XML for compatibility), and share
-//! nothing with regular OSS APIs besides the V4 signing algorithm.
+//! All APIs in this tree target a completely separate endpoint family.
+//! Bucket-level calls use
+//! `{bucket}-{account-id}.{region}.oss-vectors.aliyuncs.com`; the
+//! account-level listing call omits the bucket prefix. Requests use
+//! `application/json` bodies with camelCase field names (except the
+//! bucket-info responses, which preserve the PascalCase scheme from legacy
+//! OSS XML for compatibility), and share nothing with regular OSS APIs
+//! besides the V4 signing algorithm.
 //!
-//! To call these APIs, construct a `Client` whose endpoint points at the
-//! vector service (for example `https://cn-hangzhou.oss-vectors.aliyuncs.com`
-//! or the bucket-scoped variant for bucket-level calls).
+//! The Policy and Logging APIs are reused from the ordinary bucket service;
+//! they keep their original sub-resources (`?policy`, `?logging`) but use the
+//! vector host and JSON envelopes.
+//!
+//! Use a regional endpoint such as `https://cn-hangzhou.oss-vectors.aliyuncs.com`.
+//! For bucket calls, also set `ClientBuilder::bucket` and `ClientBuilder::account_id`.
+//! If the endpoint is already bucket-scoped, select `UrlStyle::CName` to avoid adding the prefix twice.
 //!
 //! Official category index:
-//! <https://www.alibabacloud.com/help/en/oss/developer-reference/apis-for-operations-on-vector-buckets/>
+//! <https://help.aliyun.com/zh/oss/developer-reference/apis-for-operations-on-vector-buckets/>
 
 pub mod bucket;
 pub mod index;
+pub mod logging;
+pub mod policy;
 pub mod vectors;
 
 pub use bucket::*;
 pub use index::*;
+pub use logging::*;
+pub use policy::*;
 pub use vectors::*;
 
-/// Aggregate supertrait for all 13 vector-bucket APIs.
+/// Aggregate supertrait for all vector-bucket APIs.
 pub trait VectorBucketOperations:
     PutVectorBucketOps
     + GetVectorBucketOps
     + ListVectorBucketsOps
     + DeleteVectorBucketOps
     + PutVectorIndexOps
+    + PutVectorIndexFusionOps
     + GetVectorIndexOps
     + ListVectorIndexesOps
     + DeleteVectorIndexOps
@@ -36,6 +48,9 @@ pub trait VectorBucketOperations:
     + ListVectorsOps
     + DeleteVectorsOps
     + QueryVectorsOps
+    + QueryVectorsFusionOps
+    + VectorBucketPolicyOperations
+    + VectorBucketLoggingOperations
 {
 }
 impl<T> VectorBucketOperations for T where
@@ -44,6 +59,7 @@ impl<T> VectorBucketOperations for T where
         + ListVectorBucketsOps
         + DeleteVectorBucketOps
         + PutVectorIndexOps
+        + PutVectorIndexFusionOps
         + GetVectorIndexOps
         + ListVectorIndexesOps
         + DeleteVectorIndexOps
@@ -52,5 +68,8 @@ impl<T> VectorBucketOperations for T where
         + ListVectorsOps
         + DeleteVectorsOps
         + QueryVectorsOps
+        + QueryVectorsFusionOps
+        + VectorBucketPolicyOperations
+        + VectorBucketLoggingOperations
 {
 }

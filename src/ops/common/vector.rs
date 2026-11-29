@@ -50,6 +50,192 @@ pub enum VectorIndexStatus {
     Other(String),
 }
 
+/// Index mode returned by `GetVectorIndex` and `ListVectorIndexes`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum VectorIndexMode {
+    Standard,
+    Fusion,
+    /// Forward-compatibility escape hatch for any mode the server may
+    /// introduce in the future.
+    #[serde(untagged)]
+    Other(String),
+}
+
+/// Valid `fields[].type` values of a Fusion schema.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum FusionFieldType {
+    Vector,
+    Double,
+    Long,
+    Bool,
+    String,
+    Ip,
+    #[serde(rename = "geoPoint")]
+    GeoPoint,
+}
+
+/// Distance metric of a Fusion index vector field.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum FusionDistanceMetric {
+    Euclidean,
+    Cosine,
+    Ip,
+}
+
+/// Text analyzer used by a tokenized `string` field.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum FusionAnalyzer {
+    Standard,
+    Split,
+}
+
+/// Parameters accepted by the `standard` and `split` analyzers.
+#[skip_serializing_none]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FusionAnalyzerParameters {
+    /// Case sensitivity. Shared by both analyzers.
+    pub case_sensitive: Option<bool>,
+    /// Whether to split a digit/letter boundary. `standard` only.
+    pub delimit_word: Option<bool>,
+    /// Delimiter used by the `split` analyzer.
+    pub delimiter: Option<String>,
+}
+
+impl FusionAnalyzerParameters {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn case_sensitive(mut self, value: bool) -> Self {
+        self.case_sensitive = Some(value);
+        self
+    }
+
+    pub fn delimit_word(mut self, value: bool) -> Self {
+        self.delimit_word = Some(value);
+        self
+    }
+
+    pub fn delimiter(mut self, value: impl Into<String>) -> Self {
+        self.delimiter = Some(value.into());
+        self
+    }
+}
+
+/// Text-search configuration of a `string` field.
+#[skip_serializing_none]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FusionTextSchema {
+    pub enabled: Option<bool>,
+    pub analyzer: Option<FusionAnalyzer>,
+    pub analyzer_parameters: Option<FusionAnalyzerParameters>,
+}
+
+impl FusionTextSchema {
+    /// Create a tokenized text configuration for the given analyzer.
+    pub fn enabled(analyzer: FusionAnalyzer) -> Self {
+        Self {
+            enabled: Some(true),
+            analyzer: Some(analyzer),
+            analyzer_parameters: None,
+        }
+    }
+
+    pub fn analyzer_parameters(mut self, parameters: FusionAnalyzerParameters) -> Self {
+        self.analyzer_parameters = Some(parameters);
+        self
+    }
+}
+
+/// One field of a Fusion index schema.
+#[skip_serializing_none]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FusionFieldSchema {
+    pub name: String,
+    #[serde(rename = "type")]
+    pub field_type: FusionFieldType,
+    /// Required when `field_type` is [`FusionFieldType::Vector`].
+    pub data_type: Option<VectorDataType>,
+    /// Required when `field_type` is [`FusionFieldType::Vector`].
+    pub dimension: Option<u32>,
+    /// Required when `field_type` is [`FusionFieldType::Vector`].
+    pub distance_metric: Option<FusionDistanceMetric>,
+    pub is_array: Option<bool>,
+    pub is_partition_key: Option<bool>,
+    pub exact_match: Option<bool>,
+    pub text: Option<FusionTextSchema>,
+}
+
+impl FusionFieldSchema {
+    pub fn new(name: impl Into<String>, field_type: FusionFieldType) -> Self {
+        Self {
+            name: name.into(),
+            field_type,
+            data_type: None,
+            dimension: None,
+            distance_metric: None,
+            is_array: None,
+            is_partition_key: None,
+            exact_match: None,
+            text: None,
+        }
+    }
+
+    /// Create a `vector` field with the required vector parameters.
+    pub fn vector(name: impl Into<String>, dimension: u32, distance_metric: FusionDistanceMetric) -> Self {
+        Self {
+            name: name.into(),
+            field_type: FusionFieldType::Vector,
+            data_type: Some(VectorDataType::Float32),
+            dimension: Some(dimension),
+            distance_metric: Some(distance_metric),
+            is_array: None,
+            is_partition_key: None,
+            exact_match: None,
+            text: None,
+        }
+    }
+
+    pub fn is_array(mut self, value: bool) -> Self {
+        self.is_array = Some(value);
+        self
+    }
+
+    pub fn is_partition_key(mut self, value: bool) -> Self {
+        self.is_partition_key = Some(value);
+        self
+    }
+
+    pub fn exact_match(mut self, value: bool) -> Self {
+        self.exact_match = Some(value);
+        self
+    }
+
+    pub fn text(mut self, text: FusionTextSchema) -> Self {
+        self.text = Some(text);
+        self
+    }
+}
+
+/// `schemaConfiguration` of a Fusion index.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FusionSchemaConfiguration {
+    pub fields: Vec<FusionFieldSchema>,
+}
+
+impl FusionSchemaConfiguration {
+    pub fn new(fields: Vec<FusionFieldSchema>) -> Self {
+        Self { fields }
+    }
+}
+
 /// Metadata block passed in `PutVectorIndex` and echoed back in
 /// `GetVectorIndex` / `ListVectorIndexes`.
 #[skip_serializing_none]
@@ -71,14 +257,26 @@ pub struct VectorIndexInfo {
     /// always sets it.
     #[serde(rename = "indexName")]
     pub index_name: Option<String>,
+    /// ARN of the vector bucket that contains the index.
+    #[serde(rename = "bucketArn")]
+    pub bucket_arn: Option<String>,
+    /// Deprecated bucket name returned by older responses.
+    #[serde(rename = "vectorBucketName")]
+    pub vector_bucket_name: Option<String>,
     #[serde(rename = "createTime")]
     pub create_time: Option<String>,
+    /// `standard` or `fusion`.
+    pub mode: Option<VectorIndexMode>,
     #[serde(rename = "dataType")]
     pub data_type: Option<VectorDataType>,
     pub dimension: Option<u32>,
     #[serde(rename = "distanceMetric")]
     pub distance_metric: Option<VectorDistanceMetric>,
     pub metadata: Option<VectorIndexMetadata>,
+    /// Full schema of a Fusion index. Returned by `GetVectorIndex`, not by
+    /// `ListVectorIndexes`.
+    #[serde(rename = "schemaConfiguration")]
+    pub schema_configuration: Option<FusionSchemaConfiguration>,
     pub status: Option<VectorIndexStatus>,
 }
 
@@ -122,7 +320,9 @@ mod tests {
     fn index_info_round_trip() {
         let json = r#"{
           "indexName": "idx1",
+          "bucketArn": "acs:ossvector:cn-hangzhou:174****:vbucket",
           "createTime": "2025-04-17T10:56:21.000Z",
+          "mode": "standard",
           "dataType": "float32",
           "dimension": 1024,
           "distanceMetric": "cosine",
@@ -131,9 +331,67 @@ mod tests {
         }"#;
         let parsed: VectorIndexInfo = serde_json::from_str(json).unwrap();
         assert_eq!(parsed.index_name.as_deref(), Some("idx1"));
+        assert_eq!(parsed.mode, Some(VectorIndexMode::Standard));
+        assert_eq!(parsed.bucket_arn.as_deref(), Some("acs:ossvector:cn-hangzhou:174****:vbucket"));
         assert_eq!(parsed.dimension, Some(1024));
         assert_eq!(parsed.distance_metric, Some(VectorDistanceMetric::Cosine));
         assert_eq!(parsed.status, Some(VectorIndexStatus::Enable));
+    }
+
+    #[test]
+    fn fusion_index_info_decodes_schema() {
+        let json = r#"{
+          "index": {
+            "bucketArn": "acs:ossvector:cn-hangzhou:174****:vbucket",
+            "createTime": "2025-04-17T10:56:21.000Z",
+            "indexName": "vectorindex1",
+            "mode": "fusion",
+            "schemaConfiguration": {
+              "fields": [
+                {
+                  "name": "vector_1",
+                  "type": "vector",
+                  "dataType": "float32",
+                  "dimension": 1024,
+                  "distanceMetric": "euclidean"
+                },
+                {
+                  "name": "title",
+                  "type": "string",
+                  "exactMatch": false,
+                  "text": {
+                    "enabled": true,
+                    "analyzer": "split",
+                    "analyzerParameters": { "caseSensitive": true, "delimiter": "_" }
+                  }
+                }
+              ]
+            },
+            "status": "enable"
+          }
+        }"#;
+        let root: serde_json::Value = serde_json::from_str(json).unwrap();
+        let parsed: VectorIndexInfo = serde_json::from_value(root["index"].clone()).unwrap();
+        assert_eq!(parsed.mode, Some(VectorIndexMode::Fusion));
+        assert_eq!(parsed.dimension, None);
+        let schema = parsed.schema_configuration.unwrap();
+        assert_eq!(schema.fields.len(), 2);
+        assert_eq!(schema.fields[0].field_type, FusionFieldType::Vector);
+        assert_eq!(schema.fields[0].dimension, Some(1024));
+        assert_eq!(schema.fields[1].field_type, FusionFieldType::String);
+        assert_eq!(schema.fields[1].exact_match, Some(false));
+        let text = schema.fields[1].text.as_ref().unwrap();
+        assert_eq!(text.analyzer, Some(FusionAnalyzer::Split));
+        assert_eq!(text.analyzer_parameters.as_ref().unwrap().delimiter.as_deref(), Some("_"));
+    }
+
+    #[test]
+    fn unknown_mode_is_preserved() {
+        let mode: VectorIndexMode = serde_json::from_str("\"future\"").unwrap();
+        match mode {
+            VectorIndexMode::Other(value) => assert_eq!(value, "future"),
+            _ => panic!("expected Other variant"),
+        }
     }
 
     #[test]

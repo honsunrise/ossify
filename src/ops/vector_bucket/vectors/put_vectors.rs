@@ -12,7 +12,7 @@ use crate::error::Result;
 use crate::ops::common::Vector;
 use crate::response::EmptyResponseProcessor;
 use crate::ser::OnlyKeyField;
-use crate::{Client, Ops, Prepared, Request};
+use crate::{Client, OperationScope, Ops, Prepared, Request};
 
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct PutVectorsParams {
@@ -33,6 +33,8 @@ pub struct PutVectors {
 }
 
 impl Ops for PutVectors {
+    const SCOPE: OperationScope = OperationScope::VectorBucket;
+
     type Response = EmptyResponseProcessor;
     type Body = JSONBody<PutVectorsRequest>;
     type Query = PutVectorsParams;

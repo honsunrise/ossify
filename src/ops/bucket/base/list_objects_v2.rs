@@ -54,7 +54,7 @@ where
 /// Response for list objects operation
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "PascalCase")]
-pub struct ListObjectsResult {
+pub struct ListObjectsV2Result {
     /// Bucket name
     pub name: String,
     /// Prefix for this query result
@@ -126,11 +126,11 @@ impl Default for ListObjectsV2Params {
 }
 
 /// List objects operation
-pub struct ListObjects {
+pub struct ListObjectsV2 {
     pub query: ListObjectsV2Params,
 }
 
-impl ListObjects {
+impl ListObjectsV2 {
     pub fn new(options: Option<ListObjectsV2Params>) -> Self {
         Self {
             query: options.unwrap_or_default(),
@@ -138,8 +138,8 @@ impl ListObjects {
     }
 }
 
-impl Ops for ListObjects {
-    type Response = BodyResponseProcessor<ListObjectsResult>;
+impl Ops for ListObjectsV2 {
+    type Response = BodyResponseProcessor<ListObjectsV2Result>;
     type Body = NoneBody;
     type Query = ListObjectsV2Params;
 
@@ -152,17 +152,17 @@ impl Ops for ListObjects {
     }
 }
 
-pub trait ListObjectsOps {
+pub trait ListObjectsV2Ops {
     /// List objects in a bucket (V2)
     ///
     /// Official document: <https://www.alibabacloud.com/help/en/oss/developer-reference/listobjectsv2>
-    fn list_objects(
+    fn list_objects_v2(
         &self,
         params: Option<ListObjectsV2Params>,
-    ) -> impl Future<Output = Result<ListObjectsResult>>;
+    ) -> impl Future<Output = Result<ListObjectsV2Result>>;
 
     /// Presign list objects operation
-    fn presign_list_objects(
+    fn presign_list_objects_v2(
         &self,
         public: bool,
         params: Option<ListObjectsV2Params>,
@@ -170,19 +170,19 @@ pub trait ListObjectsOps {
     ) -> impl Future<Output = Result<String>>;
 }
 
-impl ListObjectsOps for Client {
-    async fn list_objects(&self, params: Option<ListObjectsV2Params>) -> Result<ListObjectsResult> {
-        let ops = ListObjects::new(params);
+impl ListObjectsV2Ops for Client {
+    async fn list_objects_v2(&self, params: Option<ListObjectsV2Params>) -> Result<ListObjectsV2Result> {
+        let ops = ListObjectsV2::new(params);
         self.request(ops).await
     }
 
-    async fn presign_list_objects(
+    async fn presign_list_objects_v2(
         &self,
         public: bool,
         params: Option<ListObjectsV2Params>,
         query_auth_options: QueryAuthOptions,
     ) -> Result<String> {
-        let ops = ListObjects::new(params);
+        let ops = ListObjectsV2::new(params);
         self.presign(ops, public, Some(query_auth_options)).await
     }
 }

@@ -13,7 +13,7 @@ use crate::error::Result;
 use crate::ops::common::Vector;
 use crate::response::BodyResponseProcessor;
 use crate::ser::OnlyKeyField;
-use crate::{Client, Ops, Prepared, Request};
+use crate::{Client, OperationScope, Ops, Prepared, Request};
 
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct GetVectorsParams {
@@ -68,6 +68,8 @@ pub struct GetVectors {
 }
 
 impl Ops for GetVectors {
+    const SCOPE: OperationScope = OperationScope::VectorBucket;
+
     type Response = BodyResponseProcessor<GetVectorsResult>;
     type Body = JSONBody<GetVectorsRequest>;
     type Query = GetVectorsParams;

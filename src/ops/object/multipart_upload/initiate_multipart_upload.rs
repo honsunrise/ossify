@@ -9,6 +9,7 @@ use serde_with::skip_serializing_none;
 use crate::body::ZeroBody;
 use crate::error::Result;
 use crate::ops::common::{EncodingType, ServerSideEncryption, StorageClass};
+use crate::ops::object::retention::{ObjectRetentionMode, insert_object_worm_upload_headers};
 use crate::response::BodyResponseProcessor;
 use crate::ser::OnlyKeyField;
 use crate::{Client, Ops, Prepared, Request};
@@ -63,11 +64,24 @@ pub struct InitiateMultipartUploadOptions {
     pub tagging: Option<String>,
     /// User-defined metadata
     pub user_meta: HashMap<String, String>,
+    /// ObjectWorm retention mode applied to the uploaded object
+    /// (`x-oss-object-worm-mode`).
+    pub object_worm_mode: Option<ObjectRetentionMode>,
+    /// ObjectWorm retain-until date applied to the uploaded object
+    /// (`x-oss-object-worm-retain-until-date`), in ISO 8601 format. OSS
+    /// requires this together with [`object_worm_mode`](Self::object_worm_mode).
+    pub object_worm_retain_until_date: Option<String>,
 }
 
 impl InitiateMultipartUploadOptions {
     fn into_headers(self) -> Result<HeaderMap> {
         let mut headers = HeaderMap::new();
+
+        insert_object_worm_upload_headers(
+            &mut headers,
+            self.object_worm_mode,
+            self.object_worm_retain_until_date.as_deref(),
+        )?;
 
         if let Some(cache_control) = self.cache_control {
             headers.insert(header::CACHE_CONTROL, cache_control.parse()?);
@@ -301,8 +315,42 @@ impl InitiateMultipartUploadRequestBuilder {
         self
     }
 
+    /// Set the ObjectWorm retention mode applied to the uploaded object.
+    pub fn object_worm_mode(mut self, mode: ObjectRetentionMode) -> Self {
+        self.options.object_worm_mode = Some(mode);
+        self
+    }
+
+    /// Set the ObjectWorm retain-until date applied to the uploaded object.
+    pub fn object_worm_retain_until_date(mut self, date: impl Into<String>) -> Self {
+        self.options.object_worm_retain_until_date = Some(date.into());
+        self
+    }
+
     /// Build request options
     pub fn build(self) -> InitiateMultipartUploadOptions {
         self.options
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ops::object::retention::ObjectRetentionMode;
+
+    #[test]
+    fn initiate_multipart_upload_worm_headers() {
+        let headers = InitiateMultipartUploadRequestBuilder::new()
+            .object_worm_mode(ObjectRetentionMode::Compliance)
+            .object_worm_retain_until_date("2026-10-11T00:00:00.000Z")
+            .build()
+            .into_headers()
+            .unwrap();
+
+        assert_eq!(headers.get("x-oss-object-worm-mode").unwrap(), "COMPLIANCE");
+        assert_eq!(
+            headers.get("x-oss-object-worm-retain-until-date").unwrap(),
+            "2026-10-11T00:00:00.000Z"
+        );
     }
 }

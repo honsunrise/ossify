@@ -12,7 +12,7 @@ use crate::error::Result;
 use crate::ops::common::VectorIndexInfo;
 use crate::response::BodyResponseProcessor;
 use crate::ser::OnlyKeyField;
-use crate::{Client, Ops, Prepared, Request};
+use crate::{Client, OperationScope, Ops, Prepared, Request};
 
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct GetVectorIndexParams {
@@ -37,6 +37,8 @@ pub struct GetVectorIndex {
 }
 
 impl Ops for GetVectorIndex {
+    const SCOPE: OperationScope = OperationScope::VectorBucket;
+
     type Response = BodyResponseProcessor<GetVectorIndexResult>;
     type Body = JSONBody<GetVectorIndexRequest>;
     type Query = GetVectorIndexParams;
@@ -75,7 +77,7 @@ impl GetVectorIndexOps for Client {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ops::common::{VectorDistanceMetric, VectorIndexStatus};
+    use crate::ops::common::{FusionFieldType, VectorDistanceMetric, VectorIndexMode, VectorIndexStatus};
 
     #[test]
     fn params_serialize() {
@@ -97,7 +99,10 @@ mod tests {
     fn parse_response() {
         let json = r#"{
           "index": {
+            "bucketArn": "acs:ossvector:cn-hangzhou:174****:vbucket",
             "createTime": "2025-04-17T10:56:21.000Z",
+            "indexName": "vectorindex1",
+            "mode": "standard",
             "dataType": "float32",
             "dimension": 1024,
             "distanceMetric": "euclidean",
@@ -106,8 +111,42 @@ mod tests {
           }
         }"#;
         let parsed: GetVectorIndexResult = serde_json::from_str(json).unwrap();
+        assert_eq!(parsed.index.mode, Some(VectorIndexMode::Standard));
         assert_eq!(parsed.index.dimension, Some(1024));
         assert_eq!(parsed.index.distance_metric, Some(VectorDistanceMetric::Euclidean));
         assert_eq!(parsed.index.status, Some(VectorIndexStatus::Enable));
+    }
+
+    #[test]
+    fn parse_fusion_response_schema() {
+        let json = r#"{
+          "index": {
+            "bucketArn": "acs:ossvector:cn-hangzhou:174****:vbucket",
+            "createTime": "2025-04-17T10:56:21.000Z",
+            "indexName": "vectorindex1",
+            "mode": "fusion",
+            "schemaConfiguration": {
+              "fields": [
+                {
+                  "name": "vector_1",
+                  "type": "vector",
+                  "dataType": "float32",
+                  "dimension": 1024,
+                  "distanceMetric": "euclidean"
+                },
+                {
+                  "name": "tag",
+                  "type": "string"
+                }
+              ]
+            },
+            "status": "enable"
+          }
+        }"#;
+        let parsed: GetVectorIndexResult = serde_json::from_str(json).unwrap();
+        assert_eq!(parsed.index.mode, Some(VectorIndexMode::Fusion));
+        let schema = parsed.index.schema_configuration.unwrap();
+        assert_eq!(schema.fields[0].field_type, FusionFieldType::Vector);
+        assert_eq!(schema.fields[1].field_type, FusionFieldType::String);
     }
 }

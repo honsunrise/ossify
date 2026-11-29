@@ -1,6 +1,9 @@
+#![doc = include_str!("../README.md")]
+
 pub mod body;
 mod credential;
 pub mod credentials;
+mod endpoint;
 mod error;
 pub mod ops;
 mod query_auth_option;
@@ -8,12 +11,10 @@ pub mod response;
 mod ser;
 mod utils;
 
-use std::borrow::Cow;
 use std::collections::HashSet;
 use std::time::Duration;
 
 use http::HeaderMap;
-use http::header::HOST;
 use serde::Serialize;
 use tracing::trace;
 use url::Url;
@@ -26,6 +27,7 @@ use self::credentials::{
     DynCredentialsProvider,
     StaticCredentialsProvider,
 };
+pub use self::endpoint::OperationScope;
 pub use self::error::{Error, Result};
 pub use self::query_auth_option::{QueryAuthOptions, QueryAuthOptionsBuilder};
 pub use self::response::ResponseProcessor;
@@ -65,7 +67,7 @@ impl<Q, B> Default for Prepared<Q, B> {
 
 pub trait Ops: Sized {
     const PRODUCT: &'static str = "oss";
-    const USE_BUCKET: bool = true;
+    const SCOPE: OperationScope = OperationScope::Bucket;
 
     type Query;
     type Body: MakeBody;
@@ -122,13 +124,15 @@ impl Default for ClientConfig {
 #[derive(Debug, Clone)]
 pub struct Client {
     http_client: reqwest::Client,
+    default_headers: HeaderMap,
 
     raw_internal_host: String,
     raw_internal_scheme: String,
     raw_public_host: String,
     raw_public_scheme: String,
     region: String,
-    bucket: String,
+    bucket: Option<String>,
+    account_id: Option<String>,
     url_style: UrlStyle,
     public_url_style: UrlStyle,
     credentials_provider: DynCredentialsProvider,
@@ -137,53 +141,6 @@ pub struct Client {
 impl Client {
     pub fn builder() -> ClientBuilder {
         ClientBuilder::new()
-    }
-
-    fn build_url<'a>(
-        &'a self,
-        bucket: Option<Cow<'a, str>>,
-        key: Option<Cow<'a, str>>,
-        public: bool,
-    ) -> (Cow<'a, str>, Cow<'a, str>) {
-        let host = if public {
-            self.raw_public_host.as_str()
-        } else {
-            self.raw_internal_host.as_str()
-        };
-
-        let url_style = if public {
-            self.public_url_style
-        } else {
-            self.url_style
-        };
-
-        let (host, paths) = match (bucket, url_style) {
-            (Some(bucket_name), UrlStyle::VirtualHosted) => {
-                (Cow::Owned(format!("{bucket_name}.{host}")), None)
-            },
-            (Some(bucket_name), UrlStyle::Path) => {
-                let mut paths = Vec::with_capacity(2);
-                paths.push(bucket_name);
-                if key.is_none() {
-                    paths.push(Cow::Borrowed(""));
-                }
-                (Cow::Borrowed(host), Some(paths))
-            },
-            (None, _) | (Some(_), UrlStyle::CName) => (Cow::Borrowed(host), None),
-        };
-
-        let path = match (paths, key.as_ref().map(|k| k.trim().trim_start_matches('/'))) {
-            (Some(paths), Some(key_str)) => {
-                let mut paths = paths.clone();
-                paths.push(escape_path(key_str).into());
-                Cow::Owned(format!("/{}", paths.join("/")))
-            },
-            (Some(paths), None) => Cow::Owned(format!("/{}", paths.join("/"))),
-            (None, Some(key_str)) => Cow::Owned(format!("/{}", escape_path(key_str))),
-            (None, None) => Cow::Borrowed("/"),
-        };
-
-        (host, path)
     }
 
     async fn prepare_request<P>(
@@ -207,31 +164,11 @@ impl Client {
             body,
         } = ops.prepare()?;
 
-        let bucket = P::USE_BUCKET.then_some(Cow::Borrowed(self.bucket.as_str()));
-
-        // Build the request
-        let (host, path) = self.build_url(bucket.clone(), key.as_deref().map(Cow::Borrowed), public);
-        let scheme = if public {
-            &self.raw_public_scheme
-        } else {
-            &self.raw_internal_scheme
-        };
-        let request_url = format!("{scheme}://{host}{path}");
-        let mut request = self.http_client.request(method.clone(), request_url).build()?;
-
-        let headers = request.headers_mut();
+        let (mut request, canonical_uri) = self.object_request(P::SCOPE, method, key.as_deref(), public)?;
         // Fill the headers if any
         if let Some(extra_headers) = extra_headers {
-            headers.extend(extra_headers);
+            request.headers_mut().extend(extra_headers);
         }
-
-        headers.insert(HOST, host.parse()?);
-
-        // Prepare additional headers
-        let additional_headers = additional_headers
-            .into_iter()
-            .map(Cow::Owned)
-            .collect::<HashSet<Cow<str>>>();
 
         // Fill the body if any
         if let Some(body) = body {
@@ -240,21 +177,32 @@ impl Client {
 
         // Prepare sign context
         let sign_context = SignContext {
-            region: Cow::Borrowed(&self.region),
-            product: Cow::Borrowed(P::PRODUCT),
-            bucket,
-            key: key.as_deref().map(Cow::Borrowed),
+            region: &self.region,
+            product: P::PRODUCT,
+            canonical_uri: &canonical_uri,
             query: query.as_ref(),
             additional_headers,
         };
 
-        // Resolve credentials (may trigger STS call / file reads)
-        let credentials = self.credentials_provider.get_credentials().await?;
-
-        // Authenticate the request
-        credential::auth_to(&credentials, &mut request, sign_context, query_auth_options)?;
+        self.sign(&mut request, sign_context, query_auth_options).await?;
 
         Ok(request)
+    }
+
+    async fn sign<Q: Serialize + ?Sized>(
+        &self,
+        request: &mut reqwest::Request,
+        context: SignContext<'_, Q>,
+        options: Option<QueryAuthOptions>,
+    ) -> Result<()> {
+        let credentials = self.credentials_provider.get_credentials().await?;
+        credential::auth_to(&credentials, request, context, options, jiff::Timestamp::now())
+            .map_err(Error::from)
+    }
+
+    async fn execute<R: ResponseProcessor>(&self, request: reqwest::Request) -> Result<R::Output> {
+        trace!(method = %request.method(), "Sending OSS request");
+        R::from_response(self.http_client.execute(request).await?).await
     }
 }
 
@@ -270,12 +218,7 @@ where
     async fn request(&self, ops: P) -> Result<Self::Response> {
         let request = self.prepare_request(ops, false, None).await?;
 
-        // Send the request
-        trace!(method = %request.method(), "Sending OSS request");
-        let resp = self.http_client.execute(request).await?;
-
-        // Parse the response
-        P::Response::from_response(resp).await
+        self.execute::<P::Response>(request).await
     }
 
     async fn presign(
@@ -297,6 +240,7 @@ pub struct ClientBuilder {
     public_endpoint: Option<String>,
     region: Option<String>,
     bucket: Option<String>,
+    account_id: Option<String>,
     access_key_id: Option<String>,
     access_key_secret: Option<String>,
     security_token: Option<String>,
@@ -311,6 +255,7 @@ impl ClientBuilder {
             public_endpoint: None,
             region: None,
             bucket: None,
+            account_id: None,
             access_key_id: None,
             access_key_secret: None,
             security_token: None,
@@ -336,9 +281,15 @@ impl ClientBuilder {
         self
     }
 
-    /// Set the bucket name
+    /// Set the bucket for bucket and object operations. Omit it for an account-level client.
     pub fn bucket<T: AsRef<str>>(mut self, bucket: T) -> Self {
         self.bucket = Some(bucket.as_ref().to_string());
+        self
+    }
+
+    /// Set the owning Alibaba Cloud account ID for bucket-scoped OSS Vectors operations.
+    pub fn account_id(mut self, account_id: impl Into<String>) -> Self {
+        self.account_id = Some(account_id.into());
         self
     }
 
@@ -416,9 +367,20 @@ impl ClientBuilder {
         let region = self
             .region
             .ok_or_else(|| Error::InvalidArgument("region is required".to_string()))?;
-        let bucket = self
+        if self
             .bucket
-            .ok_or_else(|| Error::InvalidArgument("bucket is required".to_string()))?;
+            .as_deref()
+            .is_some_and(|name| !endpoint::valid_bucket_label(name))
+        {
+            return Err(Error::InvalidArgument("invalid bucket name".into()));
+        }
+        if self
+            .account_id
+            .as_deref()
+            .is_some_and(|id| !endpoint::valid_account_id(id))
+        {
+            return Err(Error::InvalidArgument("account ID must contain decimal digits".into()));
+        }
 
         // Parse endpoint URL
         let endpoint_url = Url::parse(&endpoint)?;
@@ -432,11 +394,7 @@ impl ClientBuilder {
         let raw_public_scheme = public_endpoint_url.scheme().to_owned();
 
         let http_timeout = self.config.http_timeout;
-        let http_client_builder = |headers| {
-            reqwest::Client::builder()
-                .default_headers(headers)
-                .timeout(http_timeout)
-        };
+        let http_client_builder = || reqwest::Client::builder().timeout(http_timeout);
 
         // Resolve credentials provider:
         // 1. explicit provider wins
@@ -456,8 +414,10 @@ impl ClientBuilder {
                 },
                 _ => {
                     let build_sts_client = || {
-                        let headers = self.config.default_headers.clone();
-                        http_client_builder(headers).build().map_err(Error::from)
+                        http_client_builder()
+                            .default_headers(self.config.default_headers.clone())
+                            .build()
+                            .map_err(Error::from)
                     };
 
                     let chain = DefaultCredentialsChain::try_with_sts_client(build_sts_client)?;
@@ -467,13 +427,14 @@ impl ClientBuilder {
         };
 
         // Do not replay credential-bearing OSS requests at redirect targets.
-        let http_client = http_client_builder(self.config.default_headers)
+        let http_client = http_client_builder()
             .redirect(reqwest::redirect::Policy::none())
             .build()?;
 
         Ok(Client {
             region,
-            bucket,
+            bucket: self.bucket,
+            account_id: self.account_id,
             raw_internal_host,
             raw_internal_scheme,
             raw_public_host,
@@ -481,6 +442,7 @@ impl ClientBuilder {
             url_style: self.config.url_style,
             public_url_style: self.config.public_url_style,
             credentials_provider,
+            default_headers: self.config.default_headers,
             http_client,
         })
     }
@@ -503,6 +465,8 @@ impl Default for ClientBuilder {
 
 #[cfg(test)]
 mod tests {
+    use http::header::HOST;
+
     use super::*;
     use crate::body::NoneBody;
     use crate::response::EmptyResponseProcessor;

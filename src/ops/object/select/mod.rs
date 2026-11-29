@@ -1,9 +1,7 @@
 //! `SelectObject` / `CreateSelectObjectMeta` operations.
 //!
-//! These two APIs run a small SQL dialect over CSV and JSON objects and
-//! return a binary frame stream. The decoder lives in [`frame`]; the
-//! request/response shapes live in [`select_object`] and
-//! [`create_select_object_meta`].
+//! Select queries return framed or raw data as indicated by OSS; metadata creation
+//! returns a framed response. The wire decoder lives in [`frame`].
 //!
 //! Official category:
 //! <https://www.alibabacloud.com/help/en/oss/developer-reference/selectobject>

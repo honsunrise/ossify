@@ -21,7 +21,7 @@ use crate::error::Result;
 use crate::ops::common::{Vector, VectorData};
 use crate::response::BodyResponseProcessor;
 use crate::ser::OnlyKeyField;
-use crate::{Client, Ops, Prepared, Request};
+use crate::{Client, OperationScope, Ops, Prepared, Request};
 
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct QueryVectorsParams {
@@ -190,6 +190,8 @@ pub struct QueryVectors {
 }
 
 impl Ops for QueryVectors {
+    const SCOPE: OperationScope = OperationScope::VectorBucket;
+
     type Response = BodyResponseProcessor<QueryVectorsResult>;
     type Body = JSONBody<QueryVectorsRequest>;
     type Query = QueryVectorsParams;

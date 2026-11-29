@@ -25,7 +25,7 @@ pub struct PutPublicAccessBlock {
 }
 
 impl Ops for PutPublicAccessBlock {
-    const USE_BUCKET: bool = false;
+    const SCOPE: crate::OperationScope = crate::OperationScope::Service;
 
     type Response = EmptyResponseProcessor;
     type Body = XMLBody<PublicAccessBlockConfiguration>;
@@ -66,11 +66,6 @@ mod tests {
             crate::ser::to_string(&PutPublicAccessBlockParams::default()).unwrap(),
             "publicAccessBlock"
         );
-    }
-
-    #[test]
-    fn use_bucket_is_false() {
-        const _: () = assert!(!<PutPublicAccessBlock as Ops>::USE_BUCKET);
     }
 
     #[test]

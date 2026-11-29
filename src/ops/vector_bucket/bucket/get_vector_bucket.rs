@@ -11,7 +11,7 @@ use crate::body::NoneBody;
 use crate::error::Result;
 use crate::response::BodyResponseProcessor;
 use crate::ser::OnlyKeyField;
-use crate::{Client, Ops, Prepared, Request};
+use crate::{Client, OperationScope, Ops, Prepared, Request};
 
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct GetVectorBucketParams {
@@ -32,6 +32,8 @@ pub struct VectorBucketInfo {
     pub intranet_endpoint: Option<String>,
     pub location: Option<String>,
     pub region: Option<String>,
+    /// Resource group the bucket belongs to, when returned by the service.
+    pub resource_group_id: Option<String>,
 }
 
 /// Root object of the `GetVectorBucket` response.
@@ -44,6 +46,8 @@ pub struct GetVectorBucketResult {
 pub struct GetVectorBucket;
 
 impl Ops for GetVectorBucket {
+    const SCOPE: OperationScope = OperationScope::VectorBucket;
+
     type Response = BodyResponseProcessor<GetVectorBucketResult>;
     type Body = NoneBody;
     type Query = GetVectorBucketParams;
@@ -88,11 +92,13 @@ mod tests {
             "IntranetEndpoint": "cn-hangzhou-internal.oss-vectors.aliyuncs.com",
             "Location": "oss-cn-hangzhou",
             "Name": "acs:ossvector:cn-shanghai:103735**********:examplebucket",
-            "Region": "cn-hangzhou"
+            "Region": "cn-hangzhou",
+            "ResourceGroupId": "rg-xyz"
           }
         }"#;
         let parsed: GetVectorBucketResult = serde_json::from_str(json).unwrap();
         assert!(parsed.bucket_info.name.starts_with("acs:ossvector:"));
         assert_eq!(parsed.bucket_info.region.as_deref(), Some("cn-hangzhou"));
+        assert_eq!(parsed.bucket_info.resource_group_id.as_deref(), Some("rg-xyz"));
     }
 }

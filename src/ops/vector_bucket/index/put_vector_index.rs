@@ -13,7 +13,7 @@ use crate::error::Result;
 use crate::ops::common::{VectorDataType, VectorDistanceMetric, VectorIndexMetadata};
 use crate::response::EmptyResponseProcessor;
 use crate::ser::OnlyKeyField;
-use crate::{Client, Ops, Prepared, Request};
+use crate::{Client, OperationScope, Ops, Prepared, Request};
 
 /// Query parameters for [`PutVectorIndex`].
 #[derive(Debug, Clone, Default, Serialize)]
@@ -63,6 +63,8 @@ pub struct PutVectorIndex {
 }
 
 impl Ops for PutVectorIndex {
+    const SCOPE: OperationScope = OperationScope::VectorBucket;
+
     type Response = EmptyResponseProcessor;
     type Body = JSONBody<PutVectorIndexRequest>;
     type Query = PutVectorIndexParams;

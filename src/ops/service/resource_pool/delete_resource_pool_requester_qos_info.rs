@@ -43,7 +43,7 @@ impl Ops for DeleteResourcePoolRequesterQoSInfo {
     type Body = NoneBody;
     type Query = DeleteResourcePoolRequesterQoSInfoParams;
 
-    const USE_BUCKET: bool = false;
+    const SCOPE: crate::OperationScope = crate::OperationScope::Service;
 
     fn prepare(self) -> Result<Prepared<DeleteResourcePoolRequesterQoSInfoParams>> {
         Ok(Prepared {

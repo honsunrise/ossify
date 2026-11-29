@@ -70,7 +70,7 @@ impl Ops for ListResourcePoolBuckets {
     type Body = NoneBody;
     type Query = ListResourcePoolBucketsParams;
 
-    const USE_BUCKET: bool = false;
+    const SCOPE: crate::OperationScope = crate::OperationScope::Service;
 
     fn prepare(self) -> Result<Prepared<ListResourcePoolBucketsParams>> {
         Ok(Prepared {

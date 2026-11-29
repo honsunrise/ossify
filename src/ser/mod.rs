@@ -457,28 +457,14 @@ where
     }
 }
 
+pub(crate) const URI_COMPONENT: &percent_encoding::AsciiSet = &percent_encoding::NON_ALPHANUMERIC
+    .remove(b'-')
+    .remove(b'_')
+    .remove(b'.')
+    .remove(b'~');
+
 pub(crate) fn percent_encode(input: &str) -> Cow<'_, str> {
-    use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
-
-    const FRAGMENT: &AsciiSet = &NON_ALPHANUMERIC
-        .remove(b'-')
-        .remove(b'_')
-        .remove(b'.')
-        .remove(b'~');
-
-    let mut encode_iter = utf8_percent_encode(input, FRAGMENT);
-    match encode_iter.next() {
-        None => "".into(),
-        Some(first) => match encode_iter.next() {
-            None => first.into(),
-            Some(second) => {
-                let mut string = first.to_owned();
-                string.push_str(second);
-                string.extend(encode_iter);
-                string.into()
-            },
-        },
-    }
+    percent_encoding::utf8_percent_encode(input, URI_COMPONENT).into()
 }
 
 #[derive(Debug, Clone, Default)]

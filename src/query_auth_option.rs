@@ -10,6 +10,7 @@ pub struct QueryAuthOptions {
     pub response_content_language: Option<String>,
     pub response_content_disposition: Option<String>,
     pub response_content_encoding: Option<String>,
+    #[serde(rename = "versionId")]
     pub version_id: Option<String>,
     pub x_oss_process: Option<String>,
     #[serde(flatten)]
@@ -22,7 +23,7 @@ impl QueryAuthOptions {
     }
 }
 
-/// Builder for `PresignOptions`
+/// Builder for [`QueryAuthOptions`].
 #[derive(Debug, Default)]
 pub struct QueryAuthOptionsBuilder {
     x_oss_expires: u32,

@@ -1,8 +1,7 @@
-use std::borrow::Cow;
 use std::collections::HashSet;
 use std::fmt::Write;
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use http::header::{AUTHORIZATION, DATE};
 use http::{HeaderMap, HeaderValue};
 use jiff::Timestamp;
@@ -10,22 +9,18 @@ use jiff::fmt::rfc2822;
 use serde::Serialize;
 
 use crate::credentials::Credentials;
-use crate::utils::escape_path;
 use crate::{QueryAuthOptions, ser};
 
 const UNSIGNED_PAYLOAD: &str = "UNSIGNED-PAYLOAD";
 const SIGNATURE_VERSION: &str = "OSS4-HMAC-SHA256";
+const SDK_CLIENT: &str = concat!("ossify/", env!("CARGO_PKG_VERSION"));
 
-pub(crate) struct SignContext<'a, Q>
-where
-    Q: Serialize,
-{
-    pub region: Cow<'a, str>,
-    pub product: Cow<'a, str>,
-    pub bucket: Option<Cow<'a, str>>,
-    pub key: Option<Cow<'a, str>>,
+pub(crate) struct SignContext<'a, Q: ?Sized> {
+    pub region: &'a str,
+    pub product: &'a str,
+    pub canonical_uri: &'a str,
     pub query: Option<&'a Q>,
-    pub additional_headers: HashSet<Cow<'a, str>>,
+    pub additional_headers: HashSet<String>,
 }
 
 #[derive(Serialize)]
@@ -34,12 +29,14 @@ struct WithCredentialQuery<'a, Q>
 where
     Q: Serialize,
 {
-    x_oss_client: Cow<'a, str>,
-    x_oss_date: Cow<'a, str>,
-    x_oss_signature_version: Cow<'a, str>,
-    x_oss_credential: Cow<'a, str>,
+    x_oss_client: &'a str,
+    x_oss_date: &'a str,
+    x_oss_signature_version: &'a str,
+    x_oss_credential: String,
     #[serde(skip_serializing_if = "Option::is_none")]
-    x_oss_security_token: Option<Cow<'a, str>>,
+    x_oss_security_token: Option<&'a str>,
+    #[serde(skip_serializing_if = "str::is_empty")]
+    x_oss_additional_headers: &'a str,
     #[serde(flatten)]
     query: Option<Q>,
     #[serde(flatten)]
@@ -52,89 +49,60 @@ pub(crate) fn auth_to<Q>(
     SignContext {
         region,
         product,
-        bucket,
-        key,
+        canonical_uri,
         additional_headers,
         query,
     }: SignContext<'_, Q>,
     query_auth_options: Option<QueryAuthOptions>,
+    datetime: Timestamp,
 ) -> Result<()>
 where
-    Q: Serialize,
+    Q: Serialize + ?Sized,
 {
-    static RFC2822_PRINTER: rfc2822::DateTimePrinter = rfc2822::DateTimePrinter::new();
-
     let is_query_auth = query_auth_options.is_some();
 
-    // Prepare x-sdk-client
-    let version = env!("CARGO_PKG_VERSION");
-    let x_sdk_client = format!("ossify/{version}");
-
-    // Prepare x-oss-date and date
-    let datetime = Timestamp::now();
     let datetime_iso8601_str = datetime.strftime("%Y%m%dT%H%M%SZ").to_string();
-    let datetime_rfc2822_str = RFC2822_PRINTER.timestamp_to_string(&datetime)?;
 
     // Prepare scope
     let date_iso8601_str = &datetime_iso8601_str[..8];
-    let scope = build_scope(date_iso8601_str, &region, &product);
+    let scope = build_scope(date_iso8601_str, region, product);
 
-    // Canonical sign path
-    let sign_path = build_sign_path(bucket.as_deref(), key.as_deref());
-    let canonical_sign_path = escape_path(&sign_path);
+    if !is_query_auth {
+        set_signing_headers(request.headers_mut(), credentials, datetime, &datetime_iso8601_str)?;
+    }
+    let headers = request.headers();
+    let names = signed_additional_names(headers, additional_headers);
+    let canonical_additional_headers_str = names.join(";");
+    let canonical_headers_str = canonical_headers(headers, &names)?;
+    let payload = headers
+        .get("x-oss-content-sha256")
+        .map(HeaderValue::to_str)
+        .transpose()?
+        .unwrap_or(UNSIGNED_PAYLOAD);
 
     // Canonical query
-    let mut canonical_query: Cow<'_, str> = Cow::Borrowed("");
-    if let Some(query_auth_options) = query_auth_options {
+    let mut canonical_query = if let Some(query_auth_options) = query_auth_options {
         let with_credential = WithCredentialQuery {
-            x_oss_credential: Cow::Owned(format!("{}/{scope}", credentials.access_key_id)),
-            x_oss_client: Cow::Borrowed(&x_sdk_client),
-            x_oss_date: Cow::Borrowed(&datetime_iso8601_str),
-            x_oss_signature_version: Cow::Borrowed(SIGNATURE_VERSION),
-            x_oss_security_token: credentials.security_token.as_deref().map(Cow::Borrowed),
+            x_oss_credential: format!("{}/{scope}", credentials.access_key_id),
+            x_oss_client: SDK_CLIENT,
+            x_oss_date: &datetime_iso8601_str,
+            x_oss_signature_version: SIGNATURE_VERSION,
+            x_oss_security_token: credentials.security_token.as_deref(),
+            x_oss_additional_headers: &canonical_additional_headers_str,
             query_auth_options,
             query,
         };
-        canonical_query = Cow::Owned(ser::to_string(&with_credential)?)
+        ser::to_string(&with_credential)?
     } else if let Some(query) = query {
-        canonical_query = Cow::Owned(ser::to_string(&query)?)
-    }
-
-    // Append headers
-    let mut canonical_headers_str = Cow::Borrowed("");
-    let mut canonical_additional_headers_str = Cow::Borrowed("");
-    if !is_query_auth {
-        let x_oss_content_sha256 = HeaderValue::from_static(UNSIGNED_PAYLOAD);
-        let x_sdk_client = HeaderValue::from_str(&x_sdk_client).context("parse x-sdk-client")?;
-        let x_oss_date = HeaderValue::from_str(&datetime_iso8601_str).expect("invalid x-oss-date");
-        let date_rfc2822 = HeaderValue::from_str(&datetime_rfc2822_str).expect("invalid date");
-
-        let headers = request.headers_mut();
-        headers.append("x-sdk-client", x_sdk_client);
-        headers.append("x-oss-date", x_oss_date);
-        headers.append(DATE, date_rfc2822);
-        headers.append("x-oss-content-sha256", x_oss_content_sha256);
-
-        // Append security token header if present
-        if let Some(token) = &credentials.security_token {
-            headers.insert("x-oss-security-token", HeaderValue::from_str(token)?);
-        }
-
-        // Canonical headers
-        canonical_headers_str = Cow::Owned(canonical_headers(headers, &additional_headers)?);
-        canonical_additional_headers_str = Cow::Owned(
-            additional_headers
-                .iter()
-                .map(|h| h.to_lowercase())
-                .collect::<Vec<_>>()
-                .join(";"),
-        );
+        ser::to_string(query)?
+    } else {
+        String::new()
     };
 
     // Prepare Authorization
     let method = request.method();
     let canonical_request = format!(
-        "{}\n{canonical_sign_path}\n{canonical_query}\n{canonical_headers_str}\n{canonical_additional_headers_str}\n{UNSIGNED_PAYLOAD}",
+        "{}\n{canonical_uri}\n{canonical_query}\n{canonical_headers_str}\n{canonical_additional_headers_str}\n{payload}",
         method.as_str(),
     );
 
@@ -147,13 +115,13 @@ where
     let signature = hex::encode(calculate_signature(
         &credentials.access_key_secret,
         date_iso8601_str,
-        &region,
-        &product,
+        region,
+        product,
         &string_to_sign,
     )?);
 
     if is_query_auth {
-        canonical_query = Cow::Owned(format!("{canonical_query}&x-oss-signature={signature}"));
+        write!(canonical_query, "&x-oss-signature={signature}")?;
     } else {
         let mut credential_header =
             format!("{SIGNATURE_VERSION} Credential={}/{scope}", credentials.access_key_id);
@@ -163,7 +131,7 @@ where
         write!(&mut credential_header, ",Signature={signature}")?;
         let authorization = HeaderValue::from_str(&credential_header)?;
         let headers = request.headers_mut();
-        headers.append(AUTHORIZATION, authorization);
+        headers.insert(AUTHORIZATION, authorization);
     }
 
     if !canonical_query.is_empty() {
@@ -173,14 +141,35 @@ where
     Ok(())
 }
 
-#[inline]
-fn build_sign_path(bucket: Option<&str>, key: Option<&str>) -> String {
-    match (bucket, key) {
-        (Some(bucket), Some(key)) => format!("/{bucket}/{key}"),
-        (Some(bucket), None) => format!("/{bucket}/"),
-        (None, Some(key)) => format!("/{key}"),
-        (None, None) => "/".to_string(),
+fn set_signing_headers(
+    headers: &mut HeaderMap,
+    credentials: &Credentials,
+    datetime: Timestamp,
+    iso_date: &str,
+) -> Result<()> {
+    static HTTP_DATE: rfc2822::DateTimePrinter = rfc2822::DateTimePrinter::new();
+    headers.insert("x-sdk-client", HeaderValue::from_static(SDK_CLIENT));
+    headers.insert("x-oss-date", iso_date.parse()?);
+    headers.insert(DATE, HTTP_DATE.timestamp_to_string(&datetime)?.parse()?);
+    headers.insert("x-oss-content-sha256", HeaderValue::from_static(UNSIGNED_PAYLOAD));
+    if let Some(token) = &credentials.security_token {
+        headers.insert("x-oss-security-token", token.parse()?);
     }
+    Ok(())
+}
+
+fn signed_additional_names(headers: &HeaderMap, additional: HashSet<String>) -> Vec<String> {
+    let mut names: Vec<_> = additional
+        .into_iter()
+        .filter_map(|mut name| {
+            name.make_ascii_lowercase();
+            (headers.get(&name).is_some_and(|v| !v.is_empty()) && !is_default_signed_header(&name))
+                .then_some(name)
+        })
+        .collect();
+    names.sort_unstable();
+    names.dedup();
+    names
 }
 
 #[inline]
@@ -224,58 +213,40 @@ fn calculate_signature(
     Ok(signature)
 }
 
-fn canonical_headers(input: &HeaderMap, additional_headers: &HashSet<Cow<'_, str>>) -> Result<String> {
-    use std::fmt::Write;
+fn is_default_signed_header(name: &str) -> bool {
+    name.starts_with("x-oss-") || matches!(name, "content-md5" | "content-type")
+}
 
-    let mut headers = Vec::with_capacity(input.len());
-    let filter_input = input.iter().filter(|(k, _)| {
-        k.as_str().starts_with("x-oss-")
-            || k.as_str() == "content-md5"
-            || k.as_str() == "content-type"
-            || additional_headers.contains(k.as_str())
-    });
-    for (k, v) in filter_input {
-        headers.push((k.as_str(), v.to_str()?.trim()));
+fn canonical_headers(input: &HeaderMap, additional_headers: &[String]) -> Result<String> {
+    let mut names: Vec<_> = input
+        .keys()
+        .map(|k| k.as_str())
+        .filter(|name| {
+            is_default_signed_header(name)
+                || additional_headers
+                    .binary_search_by(|s| s.as_str().cmp(name))
+                    .is_ok()
+        })
+        .collect();
+    names.sort_unstable();
+    let mut output = String::new();
+    for name in names {
+        output.push_str(name);
+        output.push(':');
+        for (index, value) in input.get_all(name).iter().enumerate() {
+            if index != 0 {
+                output.push(',');
+            }
+            output.push_str(value.to_str()?.trim());
+        }
+        output.push('\n');
     }
-    headers.sort_by(|(k1, _), (k2, _)| k1.cmp(k2));
-
-    Ok(headers.into_iter().fold(String::new(), |mut output, (k, v)| {
-        let _ = writeln!(output, "{k}:{v}");
-        output
-    }))
+    Ok(output)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn test_build_sign_path_bucket_and_key() {
-        assert_eq!(build_sign_path(Some("my-bucket"), Some("my-key")), "/my-bucket/my-key");
-    }
-
-    #[test]
-    fn test_build_sign_path_bucket_only() {
-        assert_eq!(build_sign_path(Some("my-bucket"), None), "/my-bucket/");
-    }
-
-    #[test]
-    fn test_build_sign_path_key_only() {
-        assert_eq!(build_sign_path(None, Some("my-key")), "/my-key");
-    }
-
-    #[test]
-    fn test_build_sign_path_none() {
-        assert_eq!(build_sign_path(None, None), "/");
-    }
-
-    #[test]
-    fn test_build_sign_path_with_nested_key() {
-        assert_eq!(
-            build_sign_path(Some("bucket"), Some("path/to/object.txt")),
-            "/bucket/path/to/object.txt"
-        );
-    }
 
     #[test]
     fn test_build_scope() {
@@ -348,8 +319,7 @@ mod tests {
         headers.insert("x-oss-content-sha256", HeaderValue::from_static("UNSIGNED-PAYLOAD"));
         headers.insert("host", HeaderValue::from_static("example.com"));
 
-        let additional = HashSet::new();
-        let result = canonical_headers(&headers, &additional).unwrap();
+        let result = canonical_headers(&headers, &[]).unwrap();
 
         assert!(result.contains("x-oss-content-sha256:UNSIGNED-PAYLOAD\n"));
         assert!(result.contains("x-oss-date:20240101T000000Z\n"));
@@ -362,8 +332,7 @@ mod tests {
         headers.insert("content-type", HeaderValue::from_static("application/json"));
         headers.insert("accept", HeaderValue::from_static("*/*"));
 
-        let additional = HashSet::new();
-        let result = canonical_headers(&headers, &additional).unwrap();
+        let result = canonical_headers(&headers, &[]).unwrap();
 
         assert!(result.contains("content-type:application/json\n"));
         assert!(!result.contains("accept"));
@@ -374,8 +343,7 @@ mod tests {
         let mut headers = HeaderMap::new();
         headers.insert("content-md5", HeaderValue::from_static("abc123"));
 
-        let additional = HashSet::new();
-        let result = canonical_headers(&headers, &additional).unwrap();
+        let result = canonical_headers(&headers, &[]).unwrap();
 
         assert!(result.contains("content-md5:abc123\n"));
     }
@@ -386,10 +354,7 @@ mod tests {
         headers.insert("host", HeaderValue::from_static("example.com"));
         headers.insert("x-custom", HeaderValue::from_static("value"));
 
-        let mut additional = HashSet::new();
-        additional.insert(Cow::Borrowed("host"));
-
-        let result = canonical_headers(&headers, &additional).unwrap();
+        let result = canonical_headers(&headers, &[String::from("host")]).unwrap();
 
         assert!(result.contains("host:example.com\n"));
         assert!(!result.contains("x-custom"));
@@ -402,8 +367,7 @@ mod tests {
         headers.insert("x-oss-a", HeaderValue::from_static("a"));
         headers.insert("x-oss-m", HeaderValue::from_static("m"));
 
-        let additional = HashSet::new();
-        let result = canonical_headers(&headers, &additional).unwrap();
+        let result = canonical_headers(&headers, &[]).unwrap();
 
         let lines: Vec<&str> = result.trim_end().split('\n').collect();
         assert_eq!(lines, vec!["x-oss-a:a", "x-oss-m:m", "x-oss-z:z"]);
@@ -414,8 +378,7 @@ mod tests {
         let mut headers = HeaderMap::new();
         headers.insert("x-oss-test", HeaderValue::from_static("  value  "));
 
-        let additional = HashSet::new();
-        let result = canonical_headers(&headers, &additional).unwrap();
+        let result = canonical_headers(&headers, &[]).unwrap();
 
         assert!(result.contains("x-oss-test:value\n"));
     }
@@ -423,8 +386,7 @@ mod tests {
     #[test]
     fn test_canonical_headers_empty() {
         let headers = HeaderMap::new();
-        let additional = HashSet::new();
-        let result = canonical_headers(&headers, &additional).unwrap();
+        let result = canonical_headers(&headers, &[]).unwrap();
         assert_eq!(result, "");
     }
 
@@ -445,15 +407,14 @@ mod tests {
         let mut request = build_test_request("https://example.oss-cn-hangzhou.aliyuncs.com/");
 
         let sign_context: SignContext<'_, ()> = SignContext {
-            region: Cow::Borrowed("cn-hangzhou"),
-            product: Cow::Borrowed("oss"),
-            bucket: Some(Cow::Borrowed("test-bucket")),
-            key: Some(Cow::Borrowed("test-key")),
+            region: "cn-hangzhou",
+            product: "oss",
+            canonical_uri: "/test-bucket/test-key",
             query: None,
             additional_headers: HashSet::new(),
         };
 
-        auth_to(&credentials, &mut request, sign_context, None).unwrap();
+        auth_to(&credentials, &mut request, sign_context, None, Timestamp::now()).unwrap();
 
         let headers = request.headers();
         assert!(headers.contains_key(AUTHORIZATION));
@@ -479,15 +440,14 @@ mod tests {
         let mut request = build_test_request("https://example.oss-cn-hangzhou.aliyuncs.com/");
 
         let sign_context: SignContext<'_, ()> = SignContext {
-            region: Cow::Borrowed("cn-hangzhou"),
-            product: Cow::Borrowed("oss"),
-            bucket: Some(Cow::Borrowed("test-bucket")),
-            key: None,
+            region: "cn-hangzhou",
+            product: "oss",
+            canonical_uri: "/test-bucket/",
             query: None,
             additional_headers: HashSet::new(),
         };
 
-        auth_to(&credentials, &mut request, sign_context, None).unwrap();
+        auth_to(&credentials, &mut request, sign_context, None, Timestamp::now()).unwrap();
 
         let headers = request.headers();
         assert_eq!(
@@ -508,16 +468,22 @@ mod tests {
         let mut request = build_test_request("https://example.oss-cn-hangzhou.aliyuncs.com/");
 
         let sign_context: SignContext<'_, ()> = SignContext {
-            region: Cow::Borrowed("cn-hangzhou"),
-            product: Cow::Borrowed("oss"),
-            bucket: Some(Cow::Borrowed("test-bucket")),
-            key: Some(Cow::Borrowed("test-key")),
+            region: "cn-hangzhou",
+            product: "oss",
+            canonical_uri: "/test-bucket/test-key",
             query: None,
             additional_headers: HashSet::new(),
         };
 
         let query_auth_options = QueryAuthOptions::builder().x_oss_expires(3600).build();
-        auth_to(&credentials, &mut request, sign_context, Some(query_auth_options)).unwrap();
+        auth_to(
+            &credentials,
+            &mut request,
+            sign_context,
+            Some(query_auth_options),
+            Timestamp::now(),
+        )
+        .unwrap();
 
         // In query auth mode, no Authorization header should be set
         assert!(!request.headers().contains_key(AUTHORIZATION));
@@ -528,6 +494,49 @@ mod tests {
         assert!(query.contains("x-oss-signature-version=OSS4-HMAC-SHA256"));
         // No STS token was provided so it must not appear in the query string
         assert!(!query.contains("x-oss-security-token"));
+    }
+
+    #[test]
+    fn presigned_version_and_arbitrary_keys_round_trip_and_headers_affect_signature() {
+        let sign = |value| {
+            let mut request = build_test_request("https://example.test/key");
+            request
+                .headers_mut()
+                .append("x-custom", HeaderValue::from_static("first"));
+            request
+                .headers_mut()
+                .append("x-custom", HeaderValue::from_static(value));
+            let context = SignContext::<()> {
+                region: "cn-hangzhou",
+                product: "oss",
+                canonical_uri: "/test/key",
+                query: None,
+                additional_headers: HashSet::from(["X-Custom".into(), "x-custom".into()]),
+            };
+            let options = QueryAuthOptions::builder()
+                .x_oss_expires(60)
+                .version_id("42")
+                .additional_parameter("a&b", " / ")
+                .build();
+            auth_to(
+                &Credentials::new("ak", "sk"),
+                &mut request,
+                context,
+                Some(options),
+                "2024-01-02T03:04:05Z".parse().unwrap(),
+            )
+            .unwrap();
+            request
+                .url()
+                .query_pairs()
+                .into_owned()
+                .collect::<std::collections::HashMap<_, _>>()
+        };
+        let query = sign("second");
+        assert_eq!(query["versionId"], "42");
+        assert_eq!(query["a&b"], " / ");
+        assert_eq!(query["x-oss-additional-headers"], "x-custom");
+        assert_ne!(query["x-oss-signature"], sign("other")["x-oss-signature"]);
     }
 
     #[test]
@@ -545,16 +554,22 @@ mod tests {
         let mut request = build_test_request("https://example.oss-cn-hangzhou.aliyuncs.com/");
 
         let sign_context: SignContext<'_, ()> = SignContext {
-            region: Cow::Borrowed("cn-hangzhou"),
-            product: Cow::Borrowed("oss"),
-            bucket: Some(Cow::Borrowed("test-bucket")),
-            key: Some(Cow::Borrowed("test-key")),
+            region: "cn-hangzhou",
+            product: "oss",
+            canonical_uri: "/test-bucket/test-key",
             query: None,
             additional_headers: HashSet::new(),
         };
 
         let query_auth_options = QueryAuthOptions::builder().x_oss_expires(3600).build();
-        auth_to(&credentials, &mut request, sign_context, Some(query_auth_options)).unwrap();
+        auth_to(
+            &credentials,
+            &mut request,
+            sign_context,
+            Some(query_auth_options),
+            Timestamp::now(),
+        )
+        .unwrap();
 
         let query = request.url().query().unwrap();
         // STS token must be present in the query string

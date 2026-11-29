@@ -12,7 +12,7 @@ use crate::error::Result;
 use crate::ops::common::AccessPointForObjectProcessSummary;
 use crate::response::BodyResponseProcessor;
 use crate::ser::OnlyKeyField;
-use crate::{Client, Ops, Prepared, Request};
+use crate::{Client, OperationScope, Ops, Prepared, Request};
 
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct ListAccessPointsForObjectProcessParams {
@@ -56,6 +56,10 @@ impl Ops for ListAccessPointsForObjectProcess {
     type Body = NoneBody;
     type Query = ListAccessPointsForObjectProcessParams;
 
+    /// The API lists Object FC access points owned by the account; the
+    /// request is sent to the regional endpoint, without a bucket.
+    const SCOPE: OperationScope = OperationScope::Service;
+
     fn prepare(self) -> Result<Prepared<ListAccessPointsForObjectProcessParams>> {
         Ok(Prepared {
             method: Method::GET,
@@ -97,6 +101,14 @@ impl ListAccessPointsForObjectProcessOps for Client {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scope_is_service() {
+        assert!(matches!(
+            <ListAccessPointsForObjectProcess as Ops>::SCOPE,
+            OperationScope::Service
+        ));
+    }
 
     #[test]
     fn params_serialize_default() {

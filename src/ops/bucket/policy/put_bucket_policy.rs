@@ -8,7 +8,7 @@ use bytes::Bytes;
 use http::Method;
 use serde::Serialize;
 
-use crate::body::BytesBody;
+use crate::body::ChecksummedBytesBody;
 use crate::error::Result;
 use crate::response::EmptyResponseProcessor;
 use crate::ser::OnlyKeyField;
@@ -27,7 +27,7 @@ pub struct PutBucketPolicy {
 
 impl Ops for PutBucketPolicy {
     type Response = EmptyResponseProcessor;
-    type Body = BytesBody;
+    type Body = ChecksummedBytesBody;
     type Query = PutBucketPolicyParams;
 
     fn prepare(self) -> Result<Prepared<PutBucketPolicyParams, (Bytes, &'static str)>> {

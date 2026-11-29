@@ -5,34 +5,32 @@
 [![Documentation](https://docs.rs/ossify/badge.svg)](https://docs.rs/ossify)
 [![MIT/Apache-2 licensed](https://img.shields.io/crates/l/ossify.svg)](LICENSE-APACHE)
 
-A **modern**, **complete**, and **reqwest-powered** Rust SDK for Alibaba
-Cloud Object Storage Service (OSS). Ossify aims for parity with the
-official Python / Go v2 SDKs while keeping the API ergonomic and
-type-safe.
+An asynchronous Rust SDK for Alibaba Cloud Object Storage Service (OSS), with
+typed resource APIs, streaming object transfers, and OSS V4 signing.
 
 ## ✨ Highlights
 
-- **🎯 Full API surface** — **~190 operations** across every category listed
-  in the [official OSS operations index](https://www.alibabacloud.com/help/en/oss/developer-reference/list-of-operations-by-function):
-  bucket lifecycle, object CRUD, multipart upload, lifecycle, versioning,
-  replication, inventory, logging, retention, access points, data indexing,
-  DDoS protection, LiveChannel streaming, Resource Pool QoS, Vector Bucket
-  (with ANN search), SelectObject SQL, and more.
+- **Resource APIs** — classic [OSS operations](https://www.alibabacloud.com/help/en/oss/developer-reference/list-of-operations-by-function),
+  [Vectors](https://help.aliyun.com/zh/oss/developer-reference/apis-for-operations-on-vector-buckets/),
+  [Tables](https://help.aliyun.com/zh/oss/developer-reference/tablebucket-api),
+  [Agentic Buckets](https://help.aliyun.com/zh/oss/developer-reference/apis-for-oss-agentic-bucket),
+  and [AI VibeFlow data pipelines](https://help.aliyun.com/zh/oss/developer-reference/data-pipeline-api).
 - **🚀 reqwest-powered** — built on `reqwest` 0.13 with full async/await,
   streaming uploads/downloads, and `default-tls` enabled by default.
 - **🔐 V4 signing + flexible credentials** — OSS V4 signature for both
   request signing and presigned URLs, with a default credentials chain
   covering explicit AK/SK, environment variables, and RRSA/OIDC for ACK.
-- **🛡️ Type-safe** — every API is one `struct` + one sub-trait; responses
-  are strongly typed (deserialized from XML or JSON as required).
-- **🧱 Modular** — one file per API under `src/ops/{bucket,object,service,
-vector_bucket}/<category>/`, with `Operations` aggregate supertraits for
-  convenient blanket imports.
-- **🎨 Consistent ergonomics** — request parameters use builder methods,
-  path/query segments are escaped correctly, and single-byte delimiters or
-  base64 SQL expressions are encoded for you.
+- **Typed requests and responses** — import the operation traits for the
+  resource you use. Modules under `ossify::ops` group related operations and
+  their XML or JSON models.
+- **Request encoding** — object keys and query parameters are escaped on the wire.
+  Select constructors encode SQL; `b64_delimiter` encodes custom delimiters.
 
 ## 🚀 Quick start
+
+The crates.io dependency below installs the latest published 0.4 release.
+Examples using the APIs in [Unreleased](CHANGELOG.md#unreleased) require this checkout;
+use `ossify = { path = "../ossify" }` in a sibling project until they are released.
 
 ```toml
 [dependencies]
@@ -69,7 +67,7 @@ Available TLS features are `default-tls`, `rustls`, `rustls-no-provider`,
 ```rust,no_run
 use bytes::Bytes;
 use ossify::Client;
-use ossify::ops::object::base::{GetObjectOps, GetObjectParams, PutObjectOps};
+use ossify::ops::object::base::{GetObjectOperations, GetObjectParams, PutObjectOperations};
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -110,21 +108,23 @@ through to the module to discover the exact parameter and response types.
 | User-level Anti-DDoS             | `InitUserAntiDDosInfo`, `UpdateUserAntiDDosInfo`, `GetUserAntiDDosInfo`                                                                                                                                         |
 | User-level PublicAccessBlock     | `PutPublicAccessBlock`, `GetPublicAccessBlock`, `DeletePublicAccessBlock`                                                                                                                                       |
 | Data redundancy                  | `ListUserDataRedundancyTransition`                                                                                                                                                                              |
-| Resource Pool (`resource_pool/`) | `ListResourcePools`, `GetResourcePoolInfo`, `ListResourcePoolBuckets`, Put/Get/List/Delete `ResourcePoolRequesterQoSInfo`, `ListResourcePoolBucketGroups`, Put/Get/List/Delete `ResourcePoolBucketGroupQoSInfo` |
+| Resource Pool (`resource_pool/`) | Pool and bucket-group listing, requester and group QoS, pool/requester priority QoS |
+| Batch jobs (`batch/`) | Create, describe and list jobs; update job priority or status |
+| VibeFlow (`data_pipeline/`) | Put, get, list, delete, pause and restart data pipelines |
 
 ### Bucket-level (`ossify::ops::bucket`)
 
 | Category                                          | APIs                                                                                                                                                |
 | ------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `base/`                                           | `PutBucket`, `GetBucketInfo`, `GetBucketLocation`, `GetBucketStat`, `DeleteBucket`, `ListObjects` (v2), `ListObjectsV1`, `ListObjectVersions`       |
+| `base/` | `PutBucket`, `GetBucketInfo`, `GetBucketLocation`, `GetBucketStat`, `DeleteBucket`, `ListObjectsV1` (markers), `ListObjectsV2` (continuation tokens) |
 | `acl/`                                            | `PutBucketACL`, `GetBucketACL`                                                                                                                      |
 | `access_monitor/`                                 | Put/Get                                                                                                                                             |
 | `access_point/`                                   | CreateAccessPoint, GetAccessPoint, DeleteAccessPoint, ListAccessPoints, Put/Get/Delete AccessPointPolicy                                            |
-| `object_fc_access_point/`                         | Create/Get/Delete/ListAccessPointForObjectProcess, Put/Get/DeleteAccessPointConfigForObjectProcess, Put/Get/DeleteAccessPointPolicyForObjectProcess |
+| `object_fc_access_point/` | Object FC access points, configurations, policies, and `WriteGetObjectResponse` |
 | `anti_ddos/`                                      | Init/Update/Get BucketAntiDDosInfo                                                                                                                  |
 | `archive_direct_read/`                            | Put/Get                                                                                                                                             |
-| `cname/`                                          | Create/Delete/List CnameToken, Put/Get BucketCnameToken                                                                                             |
-| `cors/`                                           | Put/Get/Delete + GetBucketOptions (preflight)                                                                                                       |
+| `cname/` | Create/Get CNAME token, Put/List/Delete CNAME |
+| `cors/` | Put/Get/Delete bucket CORS and object preflight (`OptionsObject`) |
 | `data_accelerator/`                               | Put/Get/Delete                                                                                                                                      |
 | `data_indexing/`                                  | Open/Get/Close/DoMetaQuery                                                                                                                          |
 | `encryption/`                                     | Put/Get/Delete                                                                                                                                      |
@@ -132,7 +132,7 @@ through to the module to discover the exact parameter and response types.
 | `inventory/`                                      | Put/Get/List/Delete                                                                                                                                 |
 | `lifecycle/`                                      | Put/Get/Delete                                                                                                                                      |
 | `live_channel/`                                   | Put/Put-status/Get-info/Get-stat/Get-history/List/Delete LiveChannel, Post/Get VodPlaylist                                                          |
-| `logging/`                                        | Put/Get/Delete + CNAME variants                                                                                                                     |
+| `logging/` | Bucket logging and user-defined log fields |
 | `policy/`                                         | Put/Get/Delete/GetPolicyStatus                                                                                                                      |
 | `public_access_block/`                            | Put/Get/Delete (+ access-point variants)                                                                                                            |
 | `qos/` + `requester_qos/`                         | Bucket-total QoS and per-requester QoS (Put/Get/List/Delete)                                                                                        |
@@ -141,32 +141,66 @@ through to the module to discover the exact parameter and response types.
 | `replication/`                                    | Put/Get/Delete, ListReplicationLocation, ListReplicationRules, GetBucketReplicationProgress                                                         |
 | `request_payment/`                                | Put/Get                                                                                                                                             |
 | `resource_group/` + `resource_pool_bucket_group/` | Put/Get resource group; Put bucket→pool-group mapping                                                                                               |
-| `retention/`                                      | InitiateBucketWorm, CompleteBucketWorm, AbortBucketWorm, ExtendBucketWormWorm, GetBucketWorm                                                        |
+| `retention/` | Initiate, complete, extend, abort or read bucket WORM; configure default object retention |
 | `style/`                                          | Put/Get/List/Delete                                                                                                                                 |
 | `tagging/`                                        | Put/Get/Delete                                                                                                                                      |
 | `transfer_acceleration/`                          | Put/Get                                                                                                                                             |
-| `versioning/`                                     | Put/Get + RestoreObject (bucket-scope)                                                                                                              |
+| `versioning/` | Put/Get bucket versioning and list object versions |
 | `website/`                                        | Put/Get/Delete                                                                                                                                      |
+| `metadata/`, `overwrite/` | Inventory/journal metadata tables and overwrite prevention settings |
+
+The [machine-readable OSS model](https://api.aliyun.com/meta/v1/products/Oss/versions/2019-05-17/api-docs.json) also retains nine entries marked as withdrawn. They are not part of the current resource API coverage.
 
 ### Object-level (`ossify::ops::object`)
 
 | Category            | APIs                                                                                                                                                                                                                                                        |
 | ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `base/`             | PutObject (body / stream), GetObject (with `Range`, presigned URL), HeadObject, GetObjectMeta, CopyObject, DeleteObject, DeleteMultipleObjects, AppendObject, SealAppendObject, RestoreObject, CleanRestoredObject, PostObject (helpers) + Callback helpers |
+| `base/` | Put, get, head, copy, append, restore and delete objects; V1/V4 form signing and multipart `PostObject`; callback helpers |
 | `acl/`              | PutObjectACL, GetObjectACL                                                                                                                                                                                                                                  |
 | `folder/` (HNS)     | CreateDirectory, Rename, DeleteDirectory                                                                                                                                                                                                                    |
 | `multipart_upload/` | InitiateMultipartUpload, UploadPart, UploadPartCopy, ListMultipartUploads, ListParts, CompleteMultipartUpload, AbortMultipartUpload                                                                                                                         |
-| `select/`           | SelectObject (CSV & JSON, SQL → frame stream), CreateSelectCsvObjectMeta, CreateSelectJsonObjectMeta                                                                                                                                                        |
+| `select/` | SelectObject (CSV or JSON; raw bytes or decoded frames), CreateSelectCsvObjectMeta, CreateSelectJsonObjectMeta |
 | `symbolic_link/`    | PutSymlink, GetSymlink                                                                                                                                                                                                                                      |
 | `tagging/`          | Put/Get/Delete                                                                                                                                                                                                                                              |
+| `retention/`, `legal_hold/` | Get/put version-specific object retention and legal hold |
 
 ### Vector Bucket (`ossify::ops::vector_bucket`, JSON on `oss-vectors.aliyuncs.com`)
 
 | Category   | APIs                                                                                                    |
 | ---------- | ------------------------------------------------------------------------------------------------------- |
 | `bucket/`  | PutVectorBucket, GetVectorBucket, ListVectorBuckets, DeleteVectorBucket                                 |
-| `index/`   | PutVectorIndex, GetVectorIndex, ListVectorIndexes, DeleteVectorIndex                                    |
-| `vectors/` | PutVectors, GetVectors, ListVectors, DeleteVectors, QueryVectors (top-K ANN with MongoDB-style filters) |
+| `index/`   | Put/Get/List/Delete vector indexes, including Fusion index creation |
+| `vectors/` | Put/Get/List/Delete vectors, dense ANN search and Fusion queries |
+| `policy/`, `logging/` | Get, put and delete vector bucket policy or logging |
+
+### Tables and Agentic Buckets
+
+- `ossify::ops::tables`: table buckets, namespaces, tables, encryption, policy,
+  logging, Iceberg metadata and maintenance, and asynchronous Lance maintenance tasks.
+  Configure a client for `https://{region}.oss-tables.aliyuncs.com` and pass the
+  **table bucket ARN** to bucket-scoped methods. The SDK encodes an ARN as one
+  path segment and signs with `osstables`. Lance maintenance requires a table
+  bucket host; use the default virtual-hosted style or an already-scoped CNAME.
+- `ossify::ops::agentic_bucket`: manage Agentic Buckets, spaces and their
+  default attributes. This is the resource API, not the separate Agent chat,
+  SSE or A2A protocols. Invitation-only MetaQuery V2 is not included.
+
+```rust,no_run
+use ossify::Client;
+use ossify::ops::tables::{TableBucketOperations, TableOperations};
+
+# async fn example() -> Result<(), ossify::Error> {
+let client = Client::builder()
+    .endpoint("https://cn-hangzhou.oss-tables.aliyuncs.com")
+    .region("cn-hangzhou")
+    .build()?;
+let page = client.list_table_buckets(None).await?;
+for bucket in page.table_buckets {
+    let tables = client.list_tables(&bucket.arn, None).await?;
+    println!("{}: {} tables on this page", bucket.name, tables.tables.len());
+}
+# Ok(()) }
+```
 
 ## 🧭 Usage guide by feature
 
@@ -176,12 +210,12 @@ through to the module to discover the exact parameter and response types.
 use bytes::Bytes;
 use ossify::Client;
 use ossify::ops::bucket::base::{
-    DeleteBucketOps, ListObjectsOps, PutBucketConfiguration, PutBucketOps,
+    DeleteBucketOps, ListObjectsV2Ops, PutBucketConfiguration, PutBucketOps,
 };
 use ossify::ops::common::{DataRedundancyType, StorageClass};
 use ossify::ops::object::base::{
-    DeleteObjectOps, GetObjectOps, GetObjectOptions, GetObjectParams, HeadObjectOps,
-    PutObjectOps, PutObjectOptions,
+    DeleteObjectOperations, GetObjectOperations, GetObjectOptions, GetObjectParams,
+    HeadObjectOperations, PutObjectOperations, PutObjectOptions,
 };
 
 # async fn demo(client: &Client) -> Result<(), ossify::Error> {
@@ -193,7 +227,7 @@ let config = PutBucketConfiguration {
 client.put_bucket(config, None).await?;
 
 // Upload with options
-let options = PutObjectOptions::new()
+let options = PutObjectOptions::default()
     .content_type("text/plain")
     .storage_class(StorageClass::InfrequentAccess);
 client
@@ -201,17 +235,17 @@ client
     .await?;
 
 // Range download
-let range_opts = GetObjectOptions::new().range("bytes=0-1023");
+let range_opts = GetObjectOptions::default().range("bytes=0-1023");
 let chunk = client
     .get_object("file.txt", GetObjectParams::new(), Some(range_opts))
     .await?;
 
 // Metadata
-let meta = client.head_object("file.txt", None).await?;
+let meta = client.head_object("file.txt", Default::default(), None).await?;
 println!("Content-Length: {:?}", meta.content_length);
 
 // List (v2)
-let page = client.list_objects(None).await?;
+let page = client.list_objects_v2(None).await?;
 println!("Found {} objects", page.contents.len());
 
 // Clean up
@@ -226,8 +260,7 @@ client.delete_bucket().await?;
 use bytes::Bytes;
 use ossify::Client;
 use ossify::ops::object::multipart_upload::{
-    AbortMultipartUploadOperations, CompleteMultipartUploadOperations,
-    InitiateMultipartUploadOperations, Part, UploadPartOperations,
+    CompleteMultipartUploadOperations, InitiateMultipartUploadOperations, Part, UploadPartOperations,
 };
 
 # async fn multipart(client: &Client, chunk1: Bytes, chunk2: Bytes)
@@ -248,7 +281,8 @@ client
 ### Vector Bucket (ANN search)
 
 Vector bucket APIs live on a dedicated `{region}.oss-vectors.aliyuncs.com`
-endpoint family. Point a separate `Client` at that endpoint to use them:
+endpoint family. Set both `.bucket("examplebucket")` and `.account_id("1234567890123456")`
+on a separate `Client` for bucket-scoped calls; neither is needed to list vector buckets.
 
 ```rust,no_run
 use ossify::Client;
@@ -260,7 +294,7 @@ use ossify::ops::vector_bucket::{
 use ossify::ops::common::Vector;
 
 # async fn vectors(client: &Client) -> Result<(), ossify::Error> {
-client.put_vector_bucket().await?;
+client.put_vector_bucket(None).await?;
 
 client
     .put_vector_index(PutVectorIndexRequest::new(
@@ -297,8 +331,8 @@ for hit in hits.vectors {
 
 ### SelectObject (SQL over CSV / JSON)
 
-`SelectObject` returns a stream of frames — data, heartbeats, and a
-terminal status frame that must be inspected for errors:
+`SelectObject` can return raw bytes or framed data. For framed data, inspect the
+terminal status: the HTTP request can succeed even if the SQL query fails.
 
 ```rust,no_run
 use futures::StreamExt;
@@ -315,14 +349,14 @@ let req = SelectRequest::new_csv(
 )
 .with_payload_crc(true);
 
-let mut frames = client.select_object_csv("data.csv", req).await?;
+let mut frames = client.select_object("data.csv", req).await?;
 
 while let Some(frame) = frames.next().await {
     match frame? {
-        SelectFrame::Data { data, .. } => print!("{}", String::from_utf8_lossy(&data)),
+        SelectFrame::Raw(data) | SelectFrame::Data { data, .. } => print!("{}", String::from_utf8_lossy(&data)),
         SelectFrame::End { status, error_message, .. } => {
-            if status != 200 && status != 206 {
-                eprintln!("select failed: {status} {error_message}");
+            if !(200..300).contains(&status) {
+                return Err(std::io::Error::other(format!("Select failed: {status} {error_message}")).into());
             }
             break;
         }
@@ -355,6 +389,10 @@ let client = Client::builder()
     .build()?;
 # Ok(()) }
 ```
+
+Omit `.bucket(...)` for service calls. A bucket-only operation then returns
+`Error::InvalidArgument` before sending a request. `list_access_points` lists
+the default bucket's access points when one is set, or the account's otherwise.
 
 URL styles:
 
@@ -401,10 +439,10 @@ If neither `access_key_id` / `access_key_secret` nor an explicit
 
 ```rust,no_run
 use ossify::{Client, QueryAuthOptions};
-use ossify::ops::object::base::{GetObjectOps, GetObjectParams};
+use ossify::ops::object::base::{GetObjectOperations, GetObjectParams};
 
 # async fn presign(client: &Client) -> Result<(), ossify::Error> {
-let opts = QueryAuthOptions::builder().expires_in(3600).build()?;
+let opts = QueryAuthOptions::builder().x_oss_expires(3600).build();
 let url = client
     .presign_get_object(
         "private-file.jpg",
@@ -418,6 +456,9 @@ println!("presigned = {url}");
 # Ok(()) }
 ```
 
+If you set signed headers (such as `Content-Type` or `x-oss-*`) when presigning,
+the downloader must send those headers with the same values.
+
 ### Streaming uploads
 
 `put_object_stream` / `upload_part_stream` accept any
@@ -429,7 +470,7 @@ forwarded without buffering into memory.
 
 ```rust,no_run
 use ossify::{Client, Error};
-use ossify::ops::object::base::{GetObjectOps, GetObjectParams};
+use ossify::ops::object::base::{GetObjectOperations, GetObjectParams};
 
 # async fn handle(client: &Client) {
 match client
@@ -447,23 +488,20 @@ match client
 
 ## 🏗️ Architecture
 
-- **One API = one file**: every OSS operation lives in its own
-  `src/ops/.../<operation>.rs` exposing a `struct`, optional
-  `Params`/`Options`, a `<Name>Ops` sub-trait, and a blanket `impl for Client`. Category `mod.rs` files aggregate sub-traits into
-  `Operations` supertraits for convenient mass-imports.
+- **Resources**: `src/ops` groups operations by resource. Import the traits
+  from the relevant module to expose their methods on `Client`.
 - **Shared XML / JSON types** live in `src/ops/common/`.
-- **Uniform request pipeline** (`src/lib.rs`): every `Ops` declares a
-  `Body` (`NoneBody` | `ZeroBody` | `XMLBody<T>` | `JSONBody<T>` |
-  `BytesBody` | `StreamBody<S>`), a `Response` processor
+- **Request pipeline**: classic OSS and Vectors operations declare a scope, a
+  request body codec (including checksummed XML), a `Response` processor
   (`EmptyResponseProcessor` | `BodyResponseProcessor<T>` |
   `HeaderResponseProcessor<T>` | `BinaryResponseProcessor` |
   `StreamResponseProcessor`), and a `Query` type that serialises to an
   alphabetically-sorted query string.
 - **Signing**: OSS V4 (`OSS4-HMAC-SHA256`) used for both request
   `Authorization` headers and presigned URLs.
-- **Single-endpoint client**: one `Client` instance targets one endpoint
-  family. Vector Bucket uses a dedicated `oss-vectors` endpoint, so keep
-  a separate `Client` for vector operations.
+- **Endpoints**: a `Client` targets one endpoint family. Use separate clients
+  for classic OSS, `oss-vectors`, and `oss-tables`; the hostname alone does
+  not select the correct signing resource.
 
 ### Core dependencies
 

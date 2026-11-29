@@ -1,13 +1,10 @@
 //! SelectObject: run a restricted SQL query over a CSV or JSON object.
 //!
 //! The request body is the same `<SelectRequest>` element for both formats;
-//! pick the format by setting the matching input- and output-serialization
-//! variants. The response is a stream of binary frames decoded by
-//! [`super::frame::SelectFrame`].
+//! select the format with [`SelectRequest::new_csv`] or [`SelectRequest::new_json`].
+//! The response header selects framed decoding or unframed [`SelectFrame::Raw`] chunks.
 //!
-//! The SQL expression and the single-byte delimiters / quote characters
-//! in the XML must all be base64-encoded — the public `new_csv(...)` and
-//! `new_json(...)` constructors handle this for you.
+//! The constructors base64-encode SQL. Use [`b64_delimiter`] for delimiter fields.
 //!
 //! Official document: <https://www.alibabacloud.com/help/en/oss/developer-reference/selectobject>
 
@@ -15,13 +12,14 @@ use std::future::Future;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
+use futures::{Stream, StreamExt, TryStreamExt};
 use http::Method;
 use serde::Serialize;
 use serde_with::skip_serializing_none;
 
-use super::frame::SelectFrameStream;
-use crate::body::XMLBody;
-use crate::error::Result;
+use super::frame::{SelectFrame, SelectFrameStream};
+use crate::body::ChecksummedXmlBody;
+use crate::error::{Error, Result};
 use crate::response::StreamResponseProcessor;
 use crate::{Client, Ops, Prepared, Request};
 
@@ -239,8 +237,7 @@ impl SelectRequest {
         self
     }
 
-    /// Convenience: enable frame-level payload CRC. The corresponding stream
-    /// consumer should be constructed with the same flag.
+    /// Request payload CRCs and verify nonzero checksums on framed responses.
     pub fn with_payload_crc(mut self, enable: bool) -> Self {
         self.output_serialization.enable_payload_crc = Some(enable);
         self
@@ -256,25 +253,25 @@ pub fn b64_delimiter(ch: &[u8]) -> String {
 // Ops
 // --------------------------------------------------------------------------
 
-/// The `SelectObject` operation. `verify_payload_crc` is stored on the
-/// operation struct so the returned `SelectFrameStream` can match the
-/// request's `enable_payload_crc` setting without the caller repeating it.
+/// A Select query on one object. The input serialization determines the query parameter.
 pub struct SelectObject {
     pub key: String,
     pub request: SelectRequest,
-    pub is_json: bool,
 }
 
 impl Ops for SelectObject {
     type Response = StreamResponseProcessor;
-    type Body = XMLBody<SelectRequest>;
+    type Body = ChecksummedXmlBody<SelectRequest>;
     type Query = SelectObjectParams;
 
     fn prepare(self) -> Result<Prepared<SelectObjectParams, SelectRequest>> {
-        let query = if self.is_json {
-            SelectObjectParams::json()
-        } else {
-            SelectObjectParams::csv()
+        let input = &self.request.input_serialization;
+        let query = match (&input.csv, &input.json) {
+            (Some(_), Some(_)) => {
+                return Err(Error::InvalidArgument("SelectObject takes one input format".into()));
+            },
+            (_, Some(_)) => SelectObjectParams::json(),
+            (_, None) => SelectObjectParams::csv(),
         };
         Ok(Prepared {
             method: Method::POST,
@@ -287,58 +284,41 @@ impl Ops for SelectObject {
 }
 
 pub trait SelectObjectOps {
-    /// Run a CSV Select query and return a [`SelectFrameStream`] over the
-    /// decoded frames. The caller must inspect the final `End` /
-    /// `MetaEnd*` frame and treat any non-2xx `status` as a failure
-    /// (the outer HTTP response may be 206 even when the select itself
-    /// ultimately errored).
+    /// Query a CSV or JSON object. In framed mode, inspect the final [`SelectFrame::End`]
+    /// status even when the outer response is 206. An unframed reply produces only
+    /// [`SelectFrame::Raw`] chunks; no scan offsets or terminal frame are available.
     ///
     /// Official document: <https://www.alibabacloud.com/help/en/oss/developer-reference/selectobject>
-    fn select_object_csv(
+    fn select_object(
         &self,
         key: impl Into<String>,
         request: SelectRequest,
-    ) -> impl Future<Output = Result<SelectFrameStream<reqwest::Response>>>;
-
-    /// Run a JSON Select query; see [`SelectObjectOps::select_object_csv`] for details.
-    fn select_object_json(
-        &self,
-        key: impl Into<String>,
-        request: SelectRequest,
-    ) -> impl Future<Output = Result<SelectFrameStream<reqwest::Response>>>;
+    ) -> impl Future<Output = Result<impl Stream<Item = Result<SelectFrame>> + Unpin + Send + 'static>>;
 }
 
 impl SelectObjectOps for Client {
-    async fn select_object_csv(
+    async fn select_object(
         &self,
         key: impl Into<String>,
         request: SelectRequest,
-    ) -> Result<SelectFrameStream<reqwest::Response>> {
+    ) -> Result<impl Stream<Item = Result<SelectFrame>> + Unpin + Send + 'static> {
         let verify_crc = request.output_serialization.enable_payload_crc.unwrap_or(false);
         let resp = self
             .request(SelectObject {
                 key: key.into(),
                 request,
-                is_json: false,
             })
             .await?;
-        Ok(SelectFrameStream::new(resp, verify_crc))
-    }
-
-    async fn select_object_json(
-        &self,
-        key: impl Into<String>,
-        request: SelectRequest,
-    ) -> Result<SelectFrameStream<reqwest::Response>> {
-        let verify_crc = request.output_serialization.enable_payload_crc.unwrap_or(false);
-        let resp = self
-            .request(SelectObject {
-                key: key.into(),
-                request,
-                is_json: true,
-            })
-            .await?;
-        Ok(SelectFrameStream::new(resp, verify_crc))
+        let raw = resp
+            .headers()
+            .get("x-oss-select-output-raw")
+            .is_some_and(|value| value.as_bytes().eq_ignore_ascii_case(b"true"));
+        let chunks = resp.bytes_stream();
+        if raw {
+            Ok(chunks.map_ok(SelectFrame::Raw).err_into().left_stream())
+        } else {
+            Ok(SelectFrameStream::new(chunks, verify_crc).right_stream())
+        }
     }
 }
 

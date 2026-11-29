@@ -1,21 +1,22 @@
 //! ListVectorBuckets: list vector buckets in the current account/region.
 //!
-//! This is an account-level operation (`USE_BUCKET=false`); the request
-//! targets `{region}.oss-vectors.aliyuncs.com`.
+//! This is an account-level operation; the request targets the regional
+//! `{region}.oss-vectors.aliyuncs.com` endpoint without a bucket in the host.
 //!
 //! Official document: <https://www.alibabacloud.com/help/en/oss/developer-reference/listvectorbuckets>
 
 use std::future::Future;
 
-use http::Method;
-use serde::{Deserialize, Serialize};
+use http::header::HeaderName;
+use http::{HeaderMap, Method};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_with::skip_serializing_none;
 
 use super::get_vector_bucket::VectorBucketInfo;
 use crate::body::NoneBody;
 use crate::error::Result;
 use crate::response::BodyResponseProcessor;
-use crate::{Client, Ops, Prepared, Request};
+use crate::{Client, OperationScope, Ops, Prepared, Request};
 
 /// Query parameters for [`ListVectorBuckets`].
 #[skip_serializing_none]
@@ -25,6 +26,10 @@ pub struct ListVectorBucketsParams {
     pub prefix: Option<String>,
     pub marker: Option<String>,
     pub max_keys: Option<u32>,
+    /// Restrict the result to a resource group. Sent as the
+    /// `x-oss-resource-group-id` header, not as a query parameter.
+    #[serde(skip)]
+    pub resource_group_id: Option<String>,
 }
 
 impl ListVectorBucketsParams {
@@ -46,27 +51,64 @@ impl ListVectorBucketsParams {
         self.max_keys = Some(max_keys);
         self
     }
+
+    pub fn resource_group_id(mut self, resource_group_id: impl Into<String>) -> Self {
+        self.resource_group_id = Some(resource_group_id.into());
+        self
+    }
 }
 
-/// Body of a `<ListAllMyBucketsResult>` payload returned as JSON.
-#[derive(Debug, Clone, Default, Deserialize)]
-#[serde(rename_all = "PascalCase")]
-pub struct ListAllMyVectorBucketsResult {
+/// Flat list result, matching the official Go and Python vector SDKs. The
+/// service wraps these fields in a `ListAllMyBucketsResult` object on the
+/// wire; [`Deserialize`] unwraps it so callers can access `buckets`
+/// directly, just like the ordinary [`ListBuckets`](crate::ops::service::ListBuckets)
+/// result.
+#[derive(Debug, Clone, Default)]
+pub struct ListVectorBucketsResult {
     pub prefix: Option<String>,
     pub marker: Option<String>,
     pub max_keys: Option<u32>,
-    #[serde(default)]
     pub is_truncated: bool,
     pub next_marker: Option<String>,
-    #[serde(default)]
     pub buckets: Vec<VectorBucketInfo>,
 }
 
-/// Root object of the `ListVectorBuckets` response.
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Deserialize)]
 #[serde(rename_all = "PascalCase")]
-pub struct ListVectorBucketsResult {
-    pub list_all_my_buckets_result: ListAllMyVectorBucketsResult,
+struct ListVectorBucketsPayload {
+    prefix: Option<String>,
+    marker: Option<String>,
+    max_keys: Option<u32>,
+    #[serde(default)]
+    is_truncated: bool,
+    next_marker: Option<String>,
+    #[serde(default)]
+    buckets: Vec<VectorBucketInfo>,
+}
+
+#[derive(Deserialize)]
+struct ListVectorBucketsEnvelope {
+    #[serde(rename = "ListAllMyBucketsResult")]
+    list_all_my_buckets_result: ListVectorBucketsPayload,
+}
+
+impl<'de> Deserialize<'de> for ListVectorBucketsResult {
+    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        let ListVectorBucketsEnvelope {
+            list_all_my_buckets_result,
+        } = ListVectorBucketsEnvelope::deserialize(deserializer)?;
+        Ok(Self {
+            prefix: list_all_my_buckets_result.prefix,
+            marker: list_all_my_buckets_result.marker,
+            max_keys: list_all_my_buckets_result.max_keys,
+            is_truncated: list_all_my_buckets_result.is_truncated,
+            next_marker: list_all_my_buckets_result.next_marker,
+            buckets: list_all_my_buckets_result.buckets,
+        })
+    }
 }
 
 pub struct ListVectorBuckets {
@@ -78,11 +120,16 @@ impl Ops for ListVectorBuckets {
     type Body = NoneBody;
     type Query = ListVectorBucketsParams;
 
-    const USE_BUCKET: bool = false;
+    const SCOPE: OperationScope = OperationScope::VectorService;
 
     fn prepare(self) -> Result<Prepared<ListVectorBucketsParams>> {
+        let mut headers = HeaderMap::new();
+        if let Some(resource_group_id) = self.params.resource_group_id.as_deref() {
+            headers.insert(HeaderName::from_static("x-oss-resource-group-id"), resource_group_id.parse()?);
+        }
         Ok(Prepared {
             method: Method::GET,
+            headers: (!headers.is_empty()).then_some(headers),
             query: Some(self.params),
             ..Default::default()
         })
@@ -133,8 +180,22 @@ mod tests {
     }
 
     #[test]
-    fn use_bucket_is_false() {
-        const _: () = assert!(!<ListVectorBuckets as Ops>::USE_BUCKET);
+    fn prepare_sends_resource_group_header() {
+        let prepared = ListVectorBuckets {
+            params: ListVectorBucketsParams::new().resource_group_id("rg-xyz"),
+        }
+        .prepare()
+        .unwrap();
+        assert_eq!(
+            prepared
+                .headers
+                .as_ref()
+                .unwrap()
+                .get("x-oss-resource-group-id")
+                .unwrap(),
+            "rg-xyz"
+        );
+        assert_eq!(crate::ser::to_string(prepared.query.as_ref().unwrap()).unwrap(), "");
     }
 
     #[test]
@@ -153,24 +214,25 @@ mod tests {
                 "IntranetEndpoint": "cn-shanghai-internal.oss-vectors.aliyuncs.com",
                 "Location": "oss-cn-shanghai",
                 "Name": "acs:ossvector:cn-shanghai:103735**********:test-bucket-3",
-                "Region": "cn-shanghai"
+                "Region": "cn-shanghai",
+                "ResourceGroupId": "rg-xyz"
               }
             ]
           }
         }"#;
-        let parsed: ListVectorBucketsResult = serde_json::from_str(json).unwrap();
-        let r = parsed.list_all_my_buckets_result;
+        let r: ListVectorBucketsResult = serde_json::from_str(json).unwrap();
         assert!(r.is_truncated);
         assert_eq!(r.next_marker.as_deref(), Some("mybucket10"));
         assert_eq!(r.buckets.len(), 1);
         assert_eq!(r.buckets[0].region.as_deref(), Some("cn-shanghai"));
+        assert_eq!(r.buckets[0].resource_group_id.as_deref(), Some("rg-xyz"));
     }
 
     #[test]
     fn parse_response_empty() {
         let json = r#"{ "ListAllMyBucketsResult": { "Buckets": [] } }"#;
         let parsed: ListVectorBucketsResult = serde_json::from_str(json).unwrap();
-        assert!(!parsed.list_all_my_buckets_result.is_truncated);
-        assert!(parsed.list_all_my_buckets_result.buckets.is_empty());
+        assert!(!parsed.is_truncated);
+        assert!(parsed.buckets.is_empty());
     }
 }

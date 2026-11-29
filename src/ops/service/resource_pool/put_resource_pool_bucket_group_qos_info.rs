@@ -48,7 +48,7 @@ impl Ops for PutResourcePoolBucketGroupQoSInfo {
     type Body = XMLBody<QoSConfiguration>;
     type Query = PutResourcePoolBucketGroupQoSInfoParams;
 
-    const USE_BUCKET: bool = false;
+    const SCOPE: crate::OperationScope = crate::OperationScope::Service;
 
     fn prepare(self) -> Result<Prepared<PutResourcePoolBucketGroupQoSInfoParams, QoSConfiguration>> {
         Ok(Prepared {

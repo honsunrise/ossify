@@ -7,14 +7,16 @@ use std::future::Future;
 
 use http::Method;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use serde_with::skip_serializing_none;
 
+use super::query_vectors::VectorFilter;
 use crate::body::JSONBody;
 use crate::error::Result;
 use crate::ops::common::Vector;
 use crate::response::BodyResponseProcessor;
 use crate::ser::OnlyKeyField;
-use crate::{Client, Ops, Prepared, Request};
+use crate::{Client, OperationScope, Ops, Prepared, Request};
 
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct ListVectorsParams {
@@ -45,6 +47,8 @@ pub struct ListVectorsRequest {
     /// Current segment index; must be `< segmentCount`.
     #[serde(rename = "segmentIndex")]
     pub segment_index: Option<u32>,
+    /// Optional MongoDB-style filter applied while scanning.
+    pub filter: Option<Value>,
 }
 
 impl ListVectorsRequest {
@@ -57,6 +61,7 @@ impl ListVectorsRequest {
             return_metadata: None,
             segment_count: None,
             segment_index: None,
+            filter: None,
         }
     }
 
@@ -87,6 +92,18 @@ impl ListVectorsRequest {
         self.segment_index = Some(segment_index);
         self
     }
+
+    /// Filter the scanned vectors with a typed filter expression.
+    pub fn filter(mut self, filter: VectorFilter) -> Self {
+        self.filter = Some(filter.into_json());
+        self
+    }
+
+    /// Filter the scanned vectors with a raw JSON filter expression.
+    pub fn raw_filter(mut self, filter: Value) -> Self {
+        self.filter = Some(filter);
+        self
+    }
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -102,6 +119,8 @@ pub struct ListVectors {
 }
 
 impl Ops for ListVectors {
+    const SCOPE: OperationScope = OperationScope::VectorBucket;
+
     type Response = BodyResponseProcessor<ListVectorsResult>;
     type Body = JSONBody<ListVectorsRequest>;
     type Query = ListVectorsParams;
@@ -157,6 +176,22 @@ mod tests {
         assert!(s.contains("\"segmentIndex\":2"));
         assert!(s.contains("\"returnData\":true"));
         assert!(s.contains("\"returnMetadata\":false"));
+    }
+
+    #[test]
+    fn body_serialize_with_filter() {
+        let typed = ListVectorsRequest::new("idx1")
+            .filter(VectorFilter::is_in("type", vec!["comedy".into(), "documentary".into()]));
+        let typed_value = serde_json::to_value(&typed).unwrap();
+        assert_eq!(
+            typed_value["filter"]["type"]["$in"],
+            serde_json::json!(["comedy", "documentary"])
+        );
+
+        let raw = ListVectorsRequest::new("idx1").raw_filter(serde_json::json!({"year": {"$eq": "2020"}}));
+        let value = serde_json::to_value(&raw).unwrap();
+        assert_eq!(value["filter"]["year"]["$eq"], "2020");
+        assert!(value.get("maxResults").is_none());
     }
 
     #[test]

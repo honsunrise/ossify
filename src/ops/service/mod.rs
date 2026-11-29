@@ -1,3 +1,5 @@
+pub mod batch;
+pub mod data_pipeline;
 mod delete_public_access_block;
 mod describe_regions;
 mod get_public_access_block;
@@ -9,6 +11,8 @@ mod put_public_access_block;
 pub mod resource_pool;
 mod update_user_anti_ddos_info;
 
+pub use batch::*;
+pub use data_pipeline::*;
 pub use delete_public_access_block::*;
 pub use describe_regions::*;
 pub use get_public_access_block::*;
@@ -32,6 +36,9 @@ pub trait ServiceOperations:
     + PutPublicAccessBlockOps
     + GetPublicAccessBlockOps
     + DeletePublicAccessBlockOps
+    + BatchOperations
+    + DataPipelineOperations
+    + ResourcePoolOperations
 {
 }
 
@@ -45,5 +52,8 @@ impl<T> ServiceOperations for T where
         + PutPublicAccessBlockOps
         + GetPublicAccessBlockOps
         + DeletePublicAccessBlockOps
+        + BatchOperations
+        + DataPipelineOperations
+        + ResourcePoolOperations
 {
 }

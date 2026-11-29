@@ -22,7 +22,7 @@ pub trait BucketOperations:
     + GetBucketInfoOps
     + GetBucketLocationOps
     + GetBucketStatOps
-    + ListObjectsOps
+    + ListObjectsV2Ops
     + ListObjectsV1Ops
     + PutBucketOps
 {
@@ -34,7 +34,7 @@ impl<T> BucketOperations for T where
         + GetBucketInfoOps
         + GetBucketLocationOps
         + GetBucketStatOps
-        + ListObjectsOps
+        + ListObjectsV2Ops
         + ListObjectsV1Ops
         + PutBucketOps
 {

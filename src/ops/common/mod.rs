@@ -127,11 +127,19 @@ pub use resource_pool::{
 pub use storage_class::{DataRedundancyType, StorageClass};
 pub use tag::{Tag, TagSet, Tagging};
 pub use vector::{
+    FusionAnalyzer,
+    FusionAnalyzerParameters,
+    FusionDistanceMetric,
+    FusionFieldSchema,
+    FusionFieldType,
+    FusionSchemaConfiguration,
+    FusionTextSchema,
     Vector,
     VectorData,
     VectorDataType,
     VectorDistanceMetric,
     VectorIndexInfo,
     VectorIndexMetadata,
+    VectorIndexMode,
     VectorIndexStatus,
 };

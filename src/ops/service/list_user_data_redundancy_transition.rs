@@ -100,7 +100,7 @@ impl Ops for ListUserDataRedundancyTransition {
 
     // This is a service-level (account-level) operation: the request goes to
     // the regional service endpoint, not a bucket-scoped host.
-    const USE_BUCKET: bool = false;
+    const SCOPE: crate::OperationScope = crate::OperationScope::Service;
 
     fn prepare(self) -> Result<Prepared<ListUserDataRedundancyTransitionParams>> {
         Ok(Prepared {
@@ -154,11 +154,6 @@ mod tests {
         .unwrap();
         // Params are sorted alphabetically by the query serializer.
         assert_eq!(q, "continuation-token=abc&max-keys=10&redundancyTransition");
-    }
-
-    #[test]
-    fn use_bucket_is_false() {
-        const _: () = assert!(!<ListUserDataRedundancyTransition as Ops>::USE_BUCKET);
     }
 
     #[test]

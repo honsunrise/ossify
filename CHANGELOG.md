@@ -7,12 +7,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- OSS Tables bucket, namespace and table resources, Iceberg metadata/maintenance and Lance maintenance tasks.
+- Agentic Bucket and space management, attribute templates, and VibeFlow data pipeline configuration.
+- Object retention and legal hold, Object FC response forwarding, batch jobs, bucket metadata and overwrite configuration, and priority QoS.
+- Vector Fusion indexes and queries, and vector bucket policy and logging.
+- `post_object` submits multipart forms directly, including streaming files; the V1/V4 helpers remain available for browser uploads.
+
+### Changed
+
+- **Migration:** `list_objects` and `presign_list_objects` are now `list_objects_v2` and `presign_list_objects_v2`. Import `ListObjectsV2Ops`; the operation and result are `ListObjectsV2` and `ListObjectsV2Result`. The marker-based `list_objects_v1` is unchanged.
+- **Migration:** `put_vector_bucket` takes optional creation headers (`None` for the previous behavior). Configure `.account_id(...)` for bucket-scoped vector operations.
+- Service clients no longer require a dummy bucket. `Ops::SCOPE` replaces `USE_BUCKET` and distinguishes regional, bucket-optional and vector resources.
+- **Migration:** `select_object_csv` and `select_object_json` are now `select_object`; `SelectRequest::new_csv` / `new_json` selects the format. Handle `SelectFrame::Raw` for unframed responses. Framed queries and metadata streams report premature EOF instead of silently returning partial results.
+
 ### Fixed
 
 - Do not follow redirects for signed OSS requests; the default RRSA chain retains its STS redirect policy.
 - Do not include signed headers in TRACE logs.
 - Return errors for non-success responses to operations with empty bodies.
 - Return a signing error instead of panicking when the authorization value is invalid.
+- Sign Vectors and Tables with their canonical ARNs and construct the correct account-qualified bucket hosts.
+- Sign configured default headers before dispatch and preserve meaningful object-key whitespace.
+- Accept JSON/XML media types with parameters and retain HTTP status and service error details for non-success responses.
 
 ## [0.4.2] – 2026-05-19
 

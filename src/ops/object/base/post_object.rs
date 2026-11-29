@@ -3,10 +3,8 @@
 //! `PostObject` is fundamentally different from the other OSS APIs: it is a
 //! browser-side HTML-form upload (`multipart/form-data`) where the request
 //! carries its own authentication material in the form fields (`policy`,
-//! `x-oss-signature`, etc.). Because the form can't be sent from a SDK in the
-//! same way as `PutObject`, this module provides helpers to **generate the
-//! signed form fields** on the server side so they can be embedded in an HTML
-//! page or returned as JSON to a client.
+//! `x-oss-signature`, etc.). Generate signed fields for a browser, or pass
+//! them to [`PostObjectOperations::post_object`] to submit the form from Rust.
 //!
 //! Two signing variants are supported: V4 (recommended) and V1 (legacy).
 //!
@@ -16,11 +14,17 @@ use std::collections::BTreeMap;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
+use http::header::{AUTHORIZATION, CONTENT_LENGTH, CONTENT_TYPE, LOCATION};
+use http::{Method, StatusCode};
 use jiff::Timestamp;
+use reqwest::multipart::Form;
+pub use reqwest::multipart::Part as PostObjectFile;
 use serde::{Deserialize, Serialize};
 
 use crate::credential::hmac256;
 use crate::error::Result;
+use crate::response::{ResponseProcessor, StreamResponseProcessor};
+use crate::{Client, Error, OperationScope};
 
 /// Raw POST policy document (per OSS spec).
 ///
@@ -31,7 +35,7 @@ use crate::error::Result;
 ///
 /// # Example
 ///
-/// ```ignore
+/// ```rust
 /// use ossify::ops::object::base::PostPolicy;
 /// let policy = PostPolicy::new()
 ///     .expiration_rfc3339("2030-01-01T00:00:00Z")
@@ -185,7 +189,7 @@ pub struct PostObjectSignV1Input<'a> {
 
 /// V1 POST signature: `base64(hmac_sha1(secret, base64_policy))`.
 ///
-/// Returned `credential` and `date` fields are empty for V1 (not used).
+/// V1 uses the access key ID as `credential` and leaves `date` empty.
 pub fn sign_post_object_v1(input: PostObjectSignV1Input<'_>) -> Result<PostObjectFormFields> {
     use hmac::{Hmac, KeyInit, Mac};
     use sha1::Sha1;
@@ -234,6 +238,56 @@ pub fn build_form_fields(
     }
     fields.extend(extra);
     fields
+}
+
+/// Submit a browser-compatible OSS form without adding an HTTP signature.
+pub trait PostObjectOperations {
+    /// Send the fields from [`build_form_fields`] and a single file to the bucket root.
+    /// For a public-write bucket only the `key` field is required. The response retains
+    /// version/ETag headers, the optional 201 XML body or upload callback, and any
+    /// requested success redirect. Redirects are never followed.
+    fn post_object(
+        &self,
+        fields: BTreeMap<String, String>,
+        file: PostObjectFile,
+    ) -> impl Future<Output = Result<reqwest::Response>>;
+}
+
+impl PostObjectOperations for Client {
+    async fn post_object(
+        &self,
+        fields: BTreeMap<String, String>,
+        file: PostObjectFile,
+    ) -> Result<reqwest::Response> {
+        let expects_redirect = fields
+            .get("success_action_redirect")
+            .is_some_and(|url| !url.is_empty());
+        let mut form = Form::new();
+        for (name, value) in fields {
+            if name.eq_ignore_ascii_case("file") {
+                return Err(Error::InvalidArgument(
+                    "pass the file as the final argument, not a form field".into(),
+                ));
+            }
+            form = form.text(name, value);
+        }
+        let (mut request, _) = self.object_request(OperationScope::Bucket, Method::POST, None, false)?;
+        let headers = request.headers_mut();
+        headers.remove(AUTHORIZATION);
+        headers.remove(CONTENT_TYPE);
+        headers.remove(CONTENT_LENGTH);
+        let response = reqwest::RequestBuilder::from_parts(self.http_client.clone(), request)
+            .multipart(form.part("file", file))
+            .send()
+            .await?;
+        if expects_redirect
+            && matches!(response.status(), StatusCode::FOUND | StatusCode::SEE_OTHER)
+            && response.headers().contains_key(LOCATION)
+        {
+            return Ok(response);
+        }
+        StreamResponseProcessor::from_response(response).await
+    }
 }
 
 #[cfg(test)]

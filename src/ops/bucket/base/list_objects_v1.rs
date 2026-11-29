@@ -1,7 +1,7 @@
 //! GetBucket (ListObjects V1): list all objects in a bucket using the legacy
 //! marker-based pagination.
 //!
-//! New applications should prefer [`ListObjects`](super::ListObjects) (V2),
+//! New applications should prefer [`ListObjectsV2`](super::ListObjectsV2),
 //! which supports continuation tokens. V1 is kept for compatibility with
 //! existing integrations that rely on `Marker` / `NextMarker`.
 //!
@@ -192,8 +192,7 @@ impl Ops for ListObjectsV1 {
 pub trait ListObjectsV1Ops {
     /// List objects in a bucket using the legacy V1 (GetBucket) protocol.
     ///
-    /// New integrations should prefer [`ListObjectsOps::list_objects`](super::ListObjectsOps::list_objects)
-    /// (the V2 API). V1 exists for compatibility.
+    /// New integrations should prefer [`list_objects_v2`](super::ListObjectsV2Ops::list_objects_v2).
     ///
     /// Official document: <https://www.alibabacloud.com/help/en/oss/developer-reference/listobjects>
     fn list_objects_v1(

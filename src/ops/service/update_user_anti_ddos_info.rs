@@ -26,7 +26,7 @@ pub struct UpdateUserAntiDDosInfo {
 }
 
 impl Ops for UpdateUserAntiDDosInfo {
-    const USE_BUCKET: bool = false;
+    const SCOPE: crate::OperationScope = crate::OperationScope::Service;
 
     type Response = EmptyResponseProcessor;
     type Body = ZeroBody;
@@ -96,10 +96,5 @@ mod tests {
             "cbcac8d2-4f75-4d6d-9f2e-c3447f73****"
         );
         assert_eq!(h.get("x-oss-defender-status").unwrap(), "HaltDefending");
-    }
-
-    #[test]
-    fn use_bucket_is_false() {
-        const _: () = assert!(!<UpdateUserAntiDDosInfo as Ops>::USE_BUCKET);
     }
 }

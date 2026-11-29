@@ -29,7 +29,7 @@ pub struct InitUserAntiDDosInfoResponse {
 pub struct InitUserAntiDDosInfo;
 
 impl Ops for InitUserAntiDDosInfo {
-    const USE_BUCKET: bool = false;
+    const SCOPE: crate::OperationScope = crate::OperationScope::Service;
 
     type Response = HeaderResponseProcessor<InitUserAntiDDosInfoResponse>;
     type Body = ZeroBody;
@@ -66,11 +66,6 @@ mod tests {
     fn params_serialize() {
         let q = crate::ser::to_string(&InitUserAntiDDosInfoParams::default()).unwrap();
         assert_eq!(q, "antiDDos");
-    }
-
-    #[test]
-    fn use_bucket_is_false() {
-        const _: () = assert!(!<InitUserAntiDDosInfo as Ops>::USE_BUCKET);
     }
 
     #[test]

@@ -1,9 +1,12 @@
 use std::marker::PhantomData;
 
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
 use bytes::Bytes;
 use futures::TryStream;
 use http::HeaderValue;
 use http::header::{CONTENT_LENGTH, CONTENT_TYPE};
+use md5::{Digest, Md5};
 use reqwest::Body;
 use serde::Serialize;
 
@@ -47,13 +50,28 @@ where
     type Body = T;
 
     fn make_body(body: Self::Body, request: &mut reqwest::Request) -> Result<()> {
-        let body = quick_xml::se::to_string(&body)?;
-        let headers = request.headers_mut();
-        headers.insert(CONTENT_LENGTH, HeaderValue::from_str(&body.len().to_string())?);
-        headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/xml"));
-        request.body_mut().replace(Body::from(body));
-        Ok(())
+        BytesBody::make_body((quick_xml::se::to_string(&body)?.into(), "application/xml"), request)
     }
+}
+
+/// An XML operation whose protocol requires a base64 Content-MD5 header.
+pub struct ChecksummedXmlBody<T>(PhantomData<T>);
+
+impl<T: Serialize> MakeBody for ChecksummedXmlBody<T> {
+    type Body = T;
+
+    fn make_body(body: T, request: &mut reqwest::Request) -> Result<()> {
+        let xml = quick_xml::se::to_string(&body)?;
+        ChecksummedBytesBody::make_body((Bytes::from(xml), "application/xml"), request)
+    }
+}
+
+pub(crate) fn content_md5(bytes: &[u8]) -> HeaderValue {
+    let mut encoded = [0; 24];
+    STANDARD
+        .encode_slice(Md5::digest(bytes), &mut encoded)
+        .expect("16 bytes encode to 24 base64 bytes");
+    HeaderValue::from_bytes(&encoded).expect("base64 is a valid header value")
 }
 
 /// JSON-encoded request body. Used by Vector Bucket operations, which always
@@ -67,12 +85,19 @@ where
     type Body = T;
 
     fn make_body(body: Self::Body, request: &mut reqwest::Request) -> Result<()> {
-        let body = serde_json::to_vec(&body)?;
-        let headers = request.headers_mut();
-        headers.insert(CONTENT_LENGTH, HeaderValue::from_str(&body.len().to_string())?);
-        headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
-        request.body_mut().replace(Body::from(body));
-        Ok(())
+        ChecksummedBytesBody::make_body((serde_json::to_vec(&body)?.into(), "application/json"), request)
+    }
+}
+
+/// Byte payload whose digest must cover exactly what is sent.
+pub struct ChecksummedBytesBody;
+
+impl MakeBody for ChecksummedBytesBody {
+    type Body = (Bytes, &'static str);
+
+    fn make_body(body: Self::Body, request: &mut reqwest::Request) -> Result<()> {
+        request.headers_mut().insert("content-md5", content_md5(&body.0));
+        BytesBody::make_body(body, request)
     }
 }
 
@@ -86,7 +111,7 @@ impl MakeBody for BytesBody {
     fn make_body(body: Self::Body, request: &mut reqwest::Request) -> Result<()> {
         let (bytes, content_type) = body;
         let headers = request.headers_mut();
-        headers.insert(CONTENT_LENGTH, HeaderValue::from_str(&bytes.len().to_string())?);
+        headers.insert(CONTENT_LENGTH, bytes.len().into());
         headers.insert(CONTENT_TYPE, HeaderValue::from_static(content_type));
         request.body_mut().replace(Body::from(bytes));
         Ok(())

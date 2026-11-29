@@ -52,7 +52,7 @@ impl Ops for GetResourcePoolInfo {
     type Body = NoneBody;
     type Query = GetResourcePoolInfoParams;
 
-    const USE_BUCKET: bool = false;
+    const SCOPE: crate::OperationScope = crate::OperationScope::Service;
 
     fn prepare(self) -> Result<Prepared<GetResourcePoolInfoParams>> {
         Ok(Prepared {
@@ -93,11 +93,6 @@ mod tests {
     fn params_serialize() {
         let q = crate::ser::to_string(&GetResourcePoolInfoParams::new("rp-for-ai")).unwrap();
         assert_eq!(q, "resourcePool=rp-for-ai&resourcePoolInfo");
-    }
-
-    #[test]
-    fn use_bucket_is_false() {
-        const _: () = assert!(!<GetResourcePoolInfo as Ops>::USE_BUCKET);
     }
 
     #[test]

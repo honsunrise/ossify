@@ -13,11 +13,13 @@ use http::Method;
 use crate::body::NoneBody;
 use crate::error::Result;
 use crate::response::EmptyResponseProcessor;
-use crate::{Client, Ops, Prepared, Request};
+use crate::{Client, OperationScope, Ops, Prepared, Request};
 
 pub struct DeleteVectorBucket;
 
 impl Ops for DeleteVectorBucket {
+    const SCOPE: OperationScope = OperationScope::VectorBucket;
+
     type Response = EmptyResponseProcessor;
     type Body = NoneBody;
     type Query = ();

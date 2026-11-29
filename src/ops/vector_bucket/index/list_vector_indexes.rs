@@ -13,7 +13,7 @@ use crate::error::Result;
 use crate::ops::common::VectorIndexInfo;
 use crate::response::BodyResponseProcessor;
 use crate::ser::OnlyKeyField;
-use crate::{Client, Ops, Prepared, Request};
+use crate::{Client, OperationScope, Ops, Prepared, Request};
 
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct ListVectorIndexesParams {
@@ -69,6 +69,8 @@ pub struct ListVectorIndexes {
 }
 
 impl Ops for ListVectorIndexes {
+    const SCOPE: OperationScope = OperationScope::VectorBucket;
+
     type Response = BodyResponseProcessor<ListVectorIndexesResult>;
     type Body = JSONBody<ListVectorIndexesRequest>;
     type Query = ListVectorIndexesParams;
@@ -139,20 +141,32 @@ mod tests {
         let json = r#"{
           "indexes": [
             {
+              "bucketArn": "acs:ossvector:cn-hangzhou:174****:vbucket",
               "createTime": "2025-04-17T10:56:21.000Z",
               "indexName": "vectorindex1",
+              "mode": "standard",
               "dataType": "float32",
               "dimension": 1024,
               "distanceMetric": "euclidean",
               "metadata": { "nonFilterableMetadataKeys": ["category"] },
+              "status": "enable"
+            },
+            {
+              "bucketArn": "acs:ossvector:cn-hangzhou:174****:vbucket",
+              "createTime": "2025-04-17T11:20:15.000Z",
+              "indexName": "vectorindex2",
+              "mode": "fusion",
               "status": "enable"
             }
           ],
           "nextToken": "myindex1"
         }"#;
         let parsed: ListVectorIndexesResult = serde_json::from_str(json).unwrap();
-        assert_eq!(parsed.indexes.len(), 1);
+        assert_eq!(parsed.indexes.len(), 2);
         assert_eq!(parsed.indexes[0].index_name.as_deref(), Some("vectorindex1"));
+        assert_eq!(parsed.indexes[0].mode, Some(crate::ops::common::VectorIndexMode::Standard));
+        assert_eq!(parsed.indexes[1].mode, Some(crate::ops::common::VectorIndexMode::Fusion));
+        assert!(parsed.indexes[1].schema_configuration.is_none());
         assert_eq!(parsed.next_token.as_deref(), Some("myindex1"));
     }
 }

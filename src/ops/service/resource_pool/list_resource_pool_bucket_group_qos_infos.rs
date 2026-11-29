@@ -77,7 +77,7 @@ impl Ops for ListResourcePoolBucketGroupQoSInfos {
     type Body = NoneBody;
     type Query = ListResourcePoolBucketGroupQoSInfosParams;
 
-    const USE_BUCKET: bool = false;
+    const SCOPE: crate::OperationScope = crate::OperationScope::Service;
 
     fn prepare(self) -> Result<Prepared<ListResourcePoolBucketGroupQoSInfosParams>> {
         Ok(Prepared {

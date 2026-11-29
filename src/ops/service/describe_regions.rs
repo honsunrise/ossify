@@ -76,7 +76,7 @@ impl Ops for DescribeRegions {
     type Body = NoneBody;
     type Query = DescribeRegionsParams;
 
-    const USE_BUCKET: bool = false;
+    const SCOPE: crate::OperationScope = crate::OperationScope::Service;
 
     fn prepare(self) -> Result<Prepared<DescribeRegionsParams>> {
         Ok(Prepared {
@@ -139,11 +139,6 @@ mod tests {
         .unwrap();
         assert_eq!(prepared.method, Method::GET);
         assert!(prepared.key.is_none());
-    }
-
-    #[test]
-    fn describe_regions_use_bucket_false() {
-        const _: () = assert!(!<DescribeRegions as Ops>::USE_BUCKET);
     }
 
     #[test]

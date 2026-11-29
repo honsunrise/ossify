@@ -22,7 +22,7 @@ pub struct DeletePublicAccessBlockParams {
 pub struct DeletePublicAccessBlock;
 
 impl Ops for DeletePublicAccessBlock {
-    const USE_BUCKET: bool = false;
+    const SCOPE: crate::OperationScope = crate::OperationScope::Service;
 
     type Response = EmptyResponseProcessor;
     type Body = NoneBody;
@@ -60,10 +60,5 @@ mod tests {
             crate::ser::to_string(&DeletePublicAccessBlockParams::default()).unwrap(),
             "publicAccessBlock"
         );
-    }
-
-    #[test]
-    fn use_bucket_is_false() {
-        const _: () = assert!(!<DeletePublicAccessBlock as Ops>::USE_BUCKET);
     }
 }

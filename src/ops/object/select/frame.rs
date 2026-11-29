@@ -48,10 +48,12 @@ const FRAME_META_END_JSON: u32 = 0x0080_0007;
 
 const MIN_PAYLOAD_LEN: usize = 8; // all payloads start with an 8-byte offset
 
-/// One decoded frame from a `SelectObject` / `CreateSelectObjectMeta`
-/// response stream.
+/// A query output chunk, or a decoded `SelectObject` / `CreateSelectObjectMeta` frame.
 #[derive(Debug, Clone)]
 pub enum SelectFrame {
+    /// Unframed output selected by OSS (`x-oss-select-output-raw: true`).
+    /// No scan offset or terminal frame is sent in this mode.
+    Raw(Bytes),
     /// Data chunk frame. `data` is a slice of the query output.
     Data {
         /// Number of bytes of the source object scanned so far.
@@ -150,11 +152,10 @@ impl SelectFrame {
         Ok(Some((frame, total_len)))
     }
 
-    /// The `status` field of an [`SelectFrame::End`] / [`SelectFrame::MetaEndCsv`]
-    /// / [`SelectFrame::MetaEndJson`] frame. `None` for data/continuous frames.
+    /// Final query or metadata status; `None` for nonterminal frames and raw data.
     pub fn terminal_status(&self) -> Option<u32> {
         match self {
-            SelectFrame::Data { .. } | SelectFrame::Continuous { .. } => None,
+            SelectFrame::Raw(_) | SelectFrame::Data { .. } | SelectFrame::Continuous { .. } => None,
             SelectFrame::End { status, .. }
             | SelectFrame::MetaEndCsv { status, .. }
             | SelectFrame::MetaEndJson { status, .. } => Some(*status),
@@ -262,20 +263,22 @@ where
     type Item = Result<SelectFrame>;
 
     fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        if self.exhausted {
+            return Poll::Ready(None);
+        }
         loop {
             // Try to decode a frame from what we already buffered.
             match SelectFrame::decode(&self.buffer, self.verify_payload_crc) {
                 Ok(Some((frame, consumed))) => {
                     self.buffer.advance(consumed);
+                    self.exhausted = frame.terminal_status().is_some();
                     return Poll::Ready(Some(Ok(frame)));
                 },
-                Ok(None) => {
-                    if self.exhausted {
-                        return Poll::Ready(None);
-                    }
-                    // fall through to read more bytes
+                Ok(None) => {},
+                Err(e) => {
+                    self.exhausted = true;
+                    return Poll::Ready(Some(Err(e)));
                 },
-                Err(e) => return Poll::Ready(Some(Err(e))),
             }
 
             match self.inner.poll_next_unpin(cx) {
@@ -283,15 +286,18 @@ where
                     self.buffer.extend_from_slice(&chunk);
                 },
                 Poll::Ready(Some(Err(e))) => {
+                    self.exhausted = true;
                     return Poll::Ready(Some(Err(e.into())));
                 },
                 Poll::Ready(None) => {
                     self.exhausted = true;
-                    if self.buffer.is_empty() {
-                        return Poll::Ready(None);
-                    }
-                    // Loop once more; decode will turn remaining trailing
-                    // garbage into an error or succeed with the final frame.
+                    let message = if self.buffer.is_empty() {
+                        "missing terminal select frame"
+                    } else {
+                        "truncated select frame"
+                    };
+                    let truncated = std::io::Error::new(std::io::ErrorKind::UnexpectedEof, message);
+                    return Poll::Ready(Some(Err(truncated.into())));
                 },
                 Poll::Pending => return Poll::Pending,
             }
@@ -432,6 +438,33 @@ mod tests {
         assert!(SelectFrame::decode(&bytes[..20], false).unwrap().is_none());
         // Full buffer decodes successfully.
         assert!(SelectFrame::decode(&bytes, false).unwrap().is_some());
+    }
+
+    #[tokio::test]
+    async fn streams_split_frames_and_reports_a_partial_final_frame_once() {
+        let frame = encode_frame(FRAME_CONTINUOUS, &42u64.to_be_bytes());
+        let chunks = [
+            Ok(Bytes::copy_from_slice(&frame[..5])),
+            Ok(Bytes::copy_from_slice(&frame[5..])),
+            Ok(Bytes::copy_from_slice(&frame[..7])),
+        ];
+        let mut frames = SelectFrameStream::new(futures::stream::iter(chunks), true);
+        assert!(matches!(frames.next().await, Some(Ok(SelectFrame::Continuous { offset: 42 }))));
+        assert!(
+            matches!(frames.next().await, Some(Err(Error::Io(e))) if e.kind() == std::io::ErrorKind::UnexpectedEof)
+        );
+        assert!(frames.next().await.is_none());
+    }
+
+    #[tokio::test]
+    async fn framed_eof_requires_a_terminal_status_even_at_a_frame_boundary() {
+        let chunk = Bytes::from(encode_frame(FRAME_DATA, &7u64.to_be_bytes()));
+        let mut frames = SelectFrameStream::new(futures::stream::iter([Ok(chunk)]), true);
+        assert!(matches!(frames.next().await, Some(Ok(SelectFrame::Data { offset: 7, .. }))));
+        assert!(
+            matches!(frames.next().await, Some(Err(Error::Io(e))) if e.kind() == std::io::ErrorKind::UnexpectedEof)
+        );
+        assert!(frames.next().await.is_none());
     }
 
     #[test]

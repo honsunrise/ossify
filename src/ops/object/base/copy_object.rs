@@ -6,6 +6,7 @@ use serde::Deserialize;
 
 use crate::body::ZeroBody;
 use crate::error::Result;
+use crate::ops::object::retention::{ObjectRetentionMode, insert_object_worm_upload_headers};
 use crate::response::BodyResponseProcessor;
 use crate::utils::escape_path;
 use crate::{Client, Ops, Prepared, Request};
@@ -47,6 +48,13 @@ pub struct CopyObjectOptions {
     pub tagging: Option<String>,
     /// The method that is used to configure tags for the destination object
     pub tagging_directive: Option<String>,
+    /// ObjectWorm retention mode applied to the copied object
+    /// (`x-oss-object-worm-mode`).
+    pub object_worm_mode: Option<ObjectRetentionMode>,
+    /// ObjectWorm retain-until date applied to the copied object
+    /// (`x-oss-object-worm-retain-until-date`), in ISO 8601 format. OSS
+    /// requires this together with [`object_worm_mode`](Self::object_worm_mode).
+    pub object_worm_retain_until_date: Option<String>,
 }
 
 impl CopyObjectOptions {
@@ -153,6 +161,21 @@ impl CopyObjectOptions {
     /// Set tagging directive
     pub fn tagging_directive(mut self, directive: impl Into<String>) -> Self {
         self.tagging_directive = Some(directive.into());
+        self
+    }
+
+    /// Set the ObjectWorm retention mode applied to the copied object.
+    pub fn object_worm_mode(mut self, mode: ObjectRetentionMode) -> Self {
+        self.object_worm_mode = Some(mode);
+        self
+    }
+
+    /// Set the ObjectWorm retain-until date applied to the copied object.
+    ///
+    /// OSS requires this together with
+    /// [`object_worm_mode`](Self::object_worm_mode).
+    pub fn object_worm_retain_until_date(mut self, date: impl Into<String>) -> Self {
+        self.object_worm_retain_until_date = Some(date.into());
         self
     }
 }
@@ -269,6 +292,13 @@ impl CopyObjectOptions {
         if let Some(tagging_directive) = &self.tagging_directive {
             headers.insert(HeaderName::from_static("x-oss-tagging-directive"), tagging_directive.parse()?);
         }
+
+        insert_object_worm_upload_headers(
+            &mut headers,
+            self.object_worm_mode,
+            self.object_worm_retain_until_date.as_deref(),
+        )?;
+
         Ok(headers)
     }
 }
@@ -385,5 +415,26 @@ impl CopyObjectOperations for Client {
         };
 
         self.request(ops).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ops::object::retention::ObjectRetentionMode;
+
+    #[test]
+    fn copy_object_upload_worm_headers() {
+        let headers = CopyObjectOptions::default()
+            .object_worm_mode(ObjectRetentionMode::Compliance)
+            .object_worm_retain_until_date("2026-10-11T00:00:00.000Z")
+            .into_headers("source-bucket".into(), "source-key".into(), None)
+            .unwrap();
+
+        assert_eq!(headers.get("x-oss-object-worm-mode").unwrap(), "COMPLIANCE");
+        assert_eq!(
+            headers.get("x-oss-object-worm-retain-until-date").unwrap(),
+            "2026-10-11T00:00:00.000Z"
+        );
     }
 }

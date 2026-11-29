@@ -10,13 +10,14 @@
 
 use std::future::Future;
 
+use futures::Stream;
 use http::Method;
 use serde::Serialize;
 use serde_with::skip_serializing_none;
 
-use super::frame::SelectFrameStream;
+use super::frame::{SelectFrame, SelectFrameStream};
 use super::select_object::{CsvInputSerialization, JsonInputSerialization, SelectCompressionType};
-use crate::body::XMLBody;
+use crate::body::ChecksummedXmlBody;
 use crate::error::Result;
 use crate::response::StreamResponseProcessor;
 use crate::{Client, Ops, Prepared, Request};
@@ -134,7 +135,7 @@ pub struct CreateSelectCsvObjectMeta {
 
 impl Ops for CreateSelectCsvObjectMeta {
     type Response = StreamResponseProcessor;
-    type Body = XMLBody<CsvMetaRequest>;
+    type Body = ChecksummedXmlBody<CsvMetaRequest>;
     type Query = CreateSelectObjectMetaParams;
 
     fn prepare(self) -> Result<Prepared<CreateSelectObjectMetaParams, CsvMetaRequest>> {
@@ -155,7 +156,7 @@ pub struct CreateSelectJsonObjectMeta {
 
 impl Ops for CreateSelectJsonObjectMeta {
     type Response = StreamResponseProcessor;
-    type Body = XMLBody<JsonMetaRequest>;
+    type Body = ChecksummedXmlBody<JsonMetaRequest>;
     type Query = CreateSelectObjectMetaParams;
 
     fn prepare(self) -> Result<Prepared<CreateSelectObjectMetaParams, JsonMetaRequest>> {
@@ -177,14 +178,14 @@ pub trait CreateSelectObjectMetaOps {
         &self,
         key: impl Into<String>,
         request: CsvMetaRequest,
-    ) -> impl Future<Output = Result<SelectFrameStream<reqwest::Response>>>;
+    ) -> impl Future<Output = Result<impl Stream<Item = Result<SelectFrame>> + Unpin + Send + 'static>>;
 
     /// Build a meta-index for a JSON-Lines object.
     fn create_select_json_object_meta(
         &self,
         key: impl Into<String>,
         request: JsonMetaRequest,
-    ) -> impl Future<Output = Result<SelectFrameStream<reqwest::Response>>>;
+    ) -> impl Future<Output = Result<impl Stream<Item = Result<SelectFrame>> + Unpin + Send + 'static>>;
 }
 
 impl CreateSelectObjectMetaOps for Client {
@@ -192,7 +193,7 @@ impl CreateSelectObjectMetaOps for Client {
         &self,
         key: impl Into<String>,
         request: CsvMetaRequest,
-    ) -> Result<SelectFrameStream<reqwest::Response>> {
+    ) -> Result<impl Stream<Item = Result<SelectFrame>> + Unpin + Send + 'static> {
         let resp = self
             .request(CreateSelectCsvObjectMeta {
                 key: key.into(),
@@ -200,21 +201,21 @@ impl CreateSelectObjectMetaOps for Client {
             })
             .await?;
         // Meta requests don't expose EnablePayloadCrc; skip verification.
-        Ok(SelectFrameStream::new(resp, false))
+        Ok(SelectFrameStream::new(resp.bytes_stream(), false))
     }
 
     async fn create_select_json_object_meta(
         &self,
         key: impl Into<String>,
         request: JsonMetaRequest,
-    ) -> Result<SelectFrameStream<reqwest::Response>> {
+    ) -> Result<impl Stream<Item = Result<SelectFrame>> + Unpin + Send + 'static> {
         let resp = self
             .request(CreateSelectJsonObjectMeta {
                 key: key.into(),
                 request,
             })
             .await?;
-        Ok(SelectFrameStream::new(resp, false))
+        Ok(SelectFrameStream::new(resp.bytes_stream(), false))
     }
 }
 

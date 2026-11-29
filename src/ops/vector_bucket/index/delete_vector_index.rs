@@ -11,7 +11,7 @@ use crate::body::JSONBody;
 use crate::error::Result;
 use crate::response::EmptyResponseProcessor;
 use crate::ser::OnlyKeyField;
-use crate::{Client, Ops, Prepared, Request};
+use crate::{Client, OperationScope, Ops, Prepared, Request};
 
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct DeleteVectorIndexParams {
@@ -30,6 +30,8 @@ pub struct DeleteVectorIndex {
 }
 
 impl Ops for DeleteVectorIndex {
+    const SCOPE: OperationScope = OperationScope::VectorBucket;
+
     type Response = EmptyResponseProcessor;
     type Body = JSONBody<DeleteVectorIndexRequest>;
     type Query = DeleteVectorIndexParams;

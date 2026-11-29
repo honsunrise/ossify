@@ -99,12 +99,11 @@ where
     }
 
     fn serialize_char(self, v: char) -> Result<Self::Ok, Self::Error> {
-        self.writer.write_all(v.to_string().as_bytes())?;
-        Ok(())
+        self.serialize_str(v.encode_utf8(&mut [0; 4]))
     }
 
     fn serialize_str(self, value: &str) -> Result<Self::Ok, Self::Error> {
-        self.writer.write_all(value.as_bytes())?;
+        self.writer.write_all(super::percent_encode(value).as_bytes())?;
         Ok(())
     }
 

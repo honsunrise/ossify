@@ -65,6 +65,8 @@ pub struct ListAccessPoints {
 }
 
 impl Ops for ListAccessPoints {
+    const SCOPE: crate::OperationScope = crate::OperationScope::OptionalBucket;
+
     type Response = BodyResponseProcessor<ListAccessPointsResult>;
     type Body = NoneBody;
     type Query = ListAccessPointsParams;
@@ -83,8 +85,7 @@ impl Ops for ListAccessPoints {
 }
 
 pub trait ListAccessPointsOps {
-    /// List bucket-level access points. Issue the request against a user-level
-    /// host (no bucket) to receive user-level access points instead.
+    /// List the configured bucket's access points, or the account's access points if no bucket was set.
     ///
     /// Official document: <https://www.alibabacloud.com/help/en/oss/developer-reference/listaccesspoints>
     fn list_access_points(

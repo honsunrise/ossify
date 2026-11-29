@@ -69,7 +69,7 @@ impl Ops for ListBuckets {
     type Body = NoneBody;
     type Query = ListBucketsParams;
 
-    const USE_BUCKET: bool = false;
+    const SCOPE: crate::OperationScope = crate::OperationScope::Service;
 
     fn prepare(self) -> Result<Prepared<ListBucketsParams>> {
         Ok(Prepared {
@@ -120,11 +120,6 @@ mod tests {
         })
         .unwrap();
         assert_eq!(q, "marker=m&max-keys=10&prefix=p&resource-group-id=rg-1");
-    }
-
-    #[test]
-    fn use_bucket_is_false() {
-        const _: () = assert!(!<ListBuckets as Ops>::USE_BUCKET);
     }
 
     #[test]

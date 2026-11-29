@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use super::{ServerSideEncryption, StorageClass};
 use crate::body::StreamBody;
 use crate::error::Result;
+use crate::ops::object::retention::{ObjectRetentionMode, insert_object_worm_upload_headers};
 use crate::response::HeaderResponseProcessor;
 use crate::{BoxError, Client, Ops, Prepared, Request, ser};
 
@@ -62,6 +63,13 @@ pub struct PutObjectOptions {
     pub tagging: HashMap<String, String>,
     /// Content MD5 value
     pub content_md5: Option<String>,
+    /// ObjectWorm retention mode applied at upload time
+    /// (`x-oss-object-worm-mode`).
+    pub object_worm_mode: Option<ObjectRetentionMode>,
+    /// ObjectWorm retain-until date applied at upload time
+    /// (`x-oss-object-worm-retain-until-date`), in ISO 8601 format. OSS
+    /// requires this together with [`object_worm_mode`](Self::object_worm_mode).
+    pub object_worm_retain_until_date: Option<String>,
 }
 
 impl PutObjectOptions {
@@ -154,11 +162,33 @@ impl PutObjectOptions {
         self.content_md5 = Some(md5.into());
         self
     }
+
+    /// Set the ObjectWorm retention mode applied at upload time.
+    pub fn object_worm_mode(mut self, mode: ObjectRetentionMode) -> Self {
+        self.object_worm_mode = Some(mode);
+        self
+    }
+
+    /// Set the ObjectWorm retain-until date applied at upload time.
+    ///
+    /// The value is an ISO 8601 timestamp such as
+    /// `2026-10-11T00:00:00.000Z`. OSS requires this together with
+    /// [`object_worm_mode`](Self::object_worm_mode).
+    pub fn object_worm_retain_until_date(mut self, date: impl Into<String>) -> Self {
+        self.object_worm_retain_until_date = Some(date.into());
+        self
+    }
 }
 
 impl PutObjectOptions {
     fn into_headers(self) -> Result<HeaderMap> {
         let mut headers = HeaderMap::new();
+
+        insert_object_worm_upload_headers(
+            &mut headers,
+            self.object_worm_mode,
+            self.object_worm_retain_until_date.as_deref(),
+        )?;
 
         // Set cache control
         if let Some(cache_control) = self.cache_control {
@@ -454,8 +484,57 @@ impl PutObjectRequestBuilder {
         self
     }
 
+    /// Set the ObjectWorm retention mode applied at upload time.
+    pub fn object_worm_mode(mut self, mode: ObjectRetentionMode) -> Self {
+        self.options.object_worm_mode = Some(mode);
+        self
+    }
+
+    /// Set the ObjectWorm retain-until date applied at upload time.
+    pub fn object_worm_retain_until_date(mut self, date: impl Into<String>) -> Self {
+        self.options.object_worm_retain_until_date = Some(date.into());
+        self
+    }
+
     /// Build options
     pub fn build(self) -> PutObjectOptions {
         self.options
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ops::object::retention::ObjectRetentionMode;
+
+    #[test]
+    fn upload_object_worm_headers() {
+        let headers = PutObjectOptions::default()
+            .object_worm_mode(ObjectRetentionMode::Compliance)
+            .object_worm_retain_until_date("2026-10-11T00:00:00.000Z")
+            .into_headers()
+            .unwrap();
+
+        assert_eq!(headers.get("x-oss-object-worm-mode").unwrap(), "COMPLIANCE");
+        assert_eq!(
+            headers.get("x-oss-object-worm-retain-until-date").unwrap(),
+            "2026-10-11T00:00:00.000Z"
+        );
+    }
+
+    #[test]
+    fn upload_object_worm_builder_headers() {
+        let headers = PutObjectRequestBuilder::new()
+            .object_worm_mode(ObjectRetentionMode::Governance)
+            .object_worm_retain_until_date("2027-01-01T00:00:00.000Z")
+            .build()
+            .into_headers()
+            .unwrap();
+
+        assert_eq!(headers.get("x-oss-object-worm-mode").unwrap(), "GOVERNANCE");
+        assert_eq!(
+            headers.get("x-oss-object-worm-retain-until-date").unwrap(),
+            "2027-01-01T00:00:00.000Z"
+        );
     }
 }

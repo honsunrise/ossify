@@ -1,7 +1,9 @@
 pub mod acl;
 pub mod base;
 pub mod folder;
+pub mod legal_hold;
 pub mod multipart_upload;
+pub mod retention;
 pub mod select;
 pub mod symbolic_link;
 pub mod tagging;

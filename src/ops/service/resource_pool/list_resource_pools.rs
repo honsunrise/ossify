@@ -64,7 +64,7 @@ impl Ops for ListResourcePools {
     type Body = NoneBody;
     type Query = ListResourcePoolsParams;
 
-    const USE_BUCKET: bool = false;
+    const SCOPE: crate::OperationScope = crate::OperationScope::Service;
 
     fn prepare(self) -> Result<Prepared<ListResourcePoolsParams>> {
         Ok(Prepared {
@@ -115,11 +115,6 @@ mod tests {
         )
         .unwrap();
         assert_eq!(q, "continuation-token=abc&max-keys=5&resourcePool");
-    }
-
-    #[test]
-    fn use_bucket_is_false() {
-        const _: () = assert!(!<ListResourcePools as Ops>::USE_BUCKET);
     }
 
     #[test]

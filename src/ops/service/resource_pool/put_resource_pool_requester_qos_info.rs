@@ -51,7 +51,7 @@ impl Ops for PutResourcePoolRequesterQoSInfo {
     type Body = XMLBody<QoSConfiguration>;
     type Query = PutResourcePoolRequesterQoSInfoParams;
 
-    const USE_BUCKET: bool = false;
+    const SCOPE: crate::OperationScope = crate::OperationScope::Service;
 
     fn prepare(self) -> Result<Prepared<PutResourcePoolRequesterQoSInfoParams, QoSConfiguration>> {
         Ok(Prepared {
@@ -112,10 +112,5 @@ mod tests {
         assert!(xml.contains("<TotalQps>-1</TotalQps>"));
         let back: QoSConfiguration = quick_xml::de::from_str(&xml).unwrap();
         assert_eq!(back, cfg);
-    }
-
-    #[test]
-    fn use_bucket_is_false() {
-        const _: () = assert!(!<PutResourcePoolRequesterQoSInfo as Ops>::USE_BUCKET);
     }
 }

@@ -44,7 +44,7 @@ impl Ops for GetResourcePoolRequesterQoSInfo {
     type Body = NoneBody;
     type Query = GetResourcePoolRequesterQoSInfoParams;
 
-    const USE_BUCKET: bool = false;
+    const SCOPE: crate::OperationScope = crate::OperationScope::Service;
 
     fn prepare(self) -> Result<Prepared<GetResourcePoolRequesterQoSInfoParams>> {
         Ok(Prepared {
