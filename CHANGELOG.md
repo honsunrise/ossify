@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.5.0] – 2026-12-26
 
 ### Added
 
@@ -18,7 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - **Migration:** `list_objects` and `presign_list_objects` are now `list_objects_v2` and `presign_list_objects_v2`. Import `ListObjectsV2Ops`; the operation and result are `ListObjectsV2` and `ListObjectsV2Result`. The marker-based `list_objects_v1` is unchanged.
-- **Migration:** `put_vector_bucket` takes optional creation headers (`None` for the previous behavior). Configure `.account_id(...)` for bucket-scoped vector operations.
+- **Migration:** `put_vector_bucket` takes optional creation headers (`None` for the previous behavior). Configure `.account_id(...)` for bucket-scoped vector operations. `ListVectorBucketsResult` is now flat (access `.buckets`, `.next_marker`, etc. directly instead of `.list_all_my_buckets_result`; `ListAllMyVectorBucketsResult` was removed).
 - Service clients no longer require a dummy bucket. `Ops::SCOPE` replaces `USE_BUCKET` and distinguishes regional, bucket-optional and vector resources.
 - **Migration:** `select_object_csv` and `select_object_json` are now `select_object`; `SelectRequest::new_csv` / `new_json` selects the format. Handle `SelectFrame::Raw` for unframed responses. Framed queries and metadata streams report premature EOF instead of silently returning partial results.
 
@@ -31,6 +31,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Sign Vectors and Tables with their canonical ARNs and construct the correct account-qualified bucket hosts.
 - Sign configured default headers before dispatch and preserve meaningful object-key whitespace.
 - Accept JSON/XML media types with parameters and retain HTTP status and service error details for non-success responses.
+- Harden XML and JSON response decoders with W3C XML 1.0 / Namespaces 1.0 validation, root-tag enforcement, strict map-only JSON struct decoding, error-envelope detection on 2xx responses, and compatibility with downstream `quick-xml/encoding`, `serde_json/arbitrary_precision`, and `serde_json/raw_value` feature unification.
 
 ## [0.4.2] – 2026-05-19
 
@@ -224,6 +225,7 @@ Earlier versions bootstrapped the signing pipeline, covered
 multipart uploads, presigned URLs, and the core credential providers.
 See the git history for details.
 
+[0.5.0]: https://github.com/honsunrise/ossify/releases/tag/v0.5.0
 [0.4.2]: https://github.com/honsunrise/ossify/releases/tag/v0.4.2
 [0.4.1]: https://github.com/honsunrise/ossify/releases/tag/v0.4.1
 [0.4.0]: https://github.com/honsunrise/ossify/releases/tag/v0.4.0
