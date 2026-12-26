@@ -37,6 +37,10 @@ pub struct AccessControlPolicy {
     pub access_control_list: AccessControlList,
 }
 
+impl crate::response::XmlRoot for AccessControlPolicy {
+    const ROOT_TAG: &'static str = "AccessControlPolicy";
+}
+
 /// The `GetBucketAcl` operation.
 pub struct GetBucketAcl;
 

@@ -26,9 +26,11 @@ impl Ops for DeleteResourcePoolPriorityQosConfiguration {
     const SCOPE: OperationScope = OperationScope::Service;
 
     fn prepare(self) -> Result<Prepared<PriorityQosParams>> {
+        let params = PriorityQosParams::new(self.resource_pool);
+        params.validate()?;
         Ok(Prepared {
             method: Method::DELETE,
-            query: Some(PriorityQosParams::new(self.resource_pool)),
+            query: Some(params),
             ..Default::default()
         })
     }
@@ -75,5 +77,15 @@ mod tests {
             crate::ser::to_string(&prepared.query.unwrap()).unwrap(),
             "priorityQos&resourcePool=hz-rp-03"
         );
+    }
+
+    #[test]
+    fn prepare_rejects_empty_resource_pool() {
+        let err = DeleteResourcePoolPriorityQosConfiguration {
+            resource_pool: String::new(),
+        }
+        .prepare()
+        .unwrap_err();
+        assert!(matches!(err, crate::Error::InvalidArgument(_)));
     }
 }

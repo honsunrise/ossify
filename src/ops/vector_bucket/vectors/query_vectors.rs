@@ -19,7 +19,7 @@ use serde_with::skip_serializing_none;
 use crate::body::JSONBody;
 use crate::error::Result;
 use crate::ops::common::{Vector, VectorData};
-use crate::response::BodyResponseProcessor;
+use crate::response::JsonResponseProcessor;
 use crate::ser::OnlyKeyField;
 use crate::{Client, OperationScope, Ops, Prepared, Request};
 
@@ -178,11 +178,25 @@ impl QueryVectorsRequest {
     }
 }
 
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Default)]
 pub struct QueryVectorsResult {
     /// Neighbors in order of decreasing similarity (smaller `distance` first).
-    #[serde(default)]
     pub vectors: Vec<Vector>,
+}
+
+impl<'de> Deserialize<'de> for QueryVectorsResult {
+    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        #[derive(Deserialize)]
+        struct Wire {
+            #[serde(deserialize_with = "crate::response::deserialize_null_default")]
+            vectors: Vec<Vector>,
+        }
+        let wire = Wire::deserialize(crate::response::MapOnlyStructDeserializer(deserializer))?;
+        Ok(Self { vectors: wire.vectors })
+    }
 }
 
 pub struct QueryVectors {
@@ -192,7 +206,7 @@ pub struct QueryVectors {
 impl Ops for QueryVectors {
     const SCOPE: OperationScope = OperationScope::VectorBucket;
 
-    type Response = BodyResponseProcessor<QueryVectorsResult>;
+    type Response = JsonResponseProcessor<QueryVectorsResult>;
     type Body = JSONBody<QueryVectorsRequest>;
     type Query = QueryVectorsParams;
 

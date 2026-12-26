@@ -32,7 +32,7 @@ use crate::error::Result;
 use crate::ops::Owner;
 use crate::ops::bucket::{ApplyServerSideEncryptionByDefault, ServerSideEncryptionRule};
 use crate::ops::common::{DataRedundancyType, StorageClass};
-use crate::response::{BodyResponseProcessor, EmptyResponseProcessor};
+use crate::response::{EmptyResponseProcessor, XmlResponseProcessor, XmlRoot};
 use crate::ser::OnlyKeyField;
 use crate::{Client, OperationScope, Ops, Prepared, Request};
 
@@ -126,7 +126,7 @@ pub struct AgenticBucketInfo {
     #[serde(default)]
     pub create_time: String,
     /// `private`, `public-read`, or `public-read-write`.
-    #[serde(default)]
+    #[serde(rename = "ACL", alias = "Acl", default)]
     pub acl: String,
     /// String `true`/`false`, matching the REST schema.
     #[serde(default)]
@@ -142,6 +142,10 @@ pub struct AgenticBucketInfo {
     /// Default policy document; empty when no policy is configured.
     #[serde(default)]
     pub bucket_policy: String,
+}
+
+impl XmlRoot for AgenticBucketInfo {
+    const ROOT_TAG: &'static str = "AgenticBucketInfo";
 }
 
 fn deserialize_optional_encryption_rule<'de, D>(
@@ -169,7 +173,7 @@ where
 pub struct GetAgenticBucket;
 
 impl Ops for GetAgenticBucket {
-    type Response = BodyResponseProcessor<AgenticBucketInfo>;
+    type Response = XmlResponseProcessor<AgenticBucketInfo>;
     type Body = NoneBody;
     type Query = AgenticBucketParams;
 
@@ -281,6 +285,10 @@ pub struct ListAgenticBucketsResult {
     pub agentic_buckets: Vec<AgenticBucketSummary>,
 }
 
+impl XmlRoot for ListAgenticBucketsResult {
+    const ROOT_TAG: &'static str = "ListAgenticBucketsResult";
+}
+
 /// The `ListAgenticBuckets` operation (`GET /?agenticBucket` on the regional
 /// host).
 pub struct ListAgenticBuckets {
@@ -288,7 +296,7 @@ pub struct ListAgenticBuckets {
 }
 
 impl Ops for ListAgenticBuckets {
-    type Response = BodyResponseProcessor<ListAgenticBucketsResult>;
+    type Response = XmlResponseProcessor<ListAgenticBucketsResult>;
     type Body = NoneBody;
     type Query = ListAgenticBucketsParams;
 
@@ -497,13 +505,17 @@ pub struct ListBucketSpacesResult {
     pub is_truncated: bool,
 }
 
+impl XmlRoot for ListBucketSpacesResult {
+    const ROOT_TAG: &'static str = "ListBucketSpacesResult";
+}
+
 /// The `ListBucketSpaces` operation (`GET /?agenticBucket&bucketSpace`).
 pub struct ListBucketSpaces {
     pub params: ListBucketSpacesParams,
 }
 
 impl Ops for ListBucketSpaces {
-    type Response = BodyResponseProcessor<ListBucketSpacesResult>;
+    type Response = XmlResponseProcessor<ListBucketSpacesResult>;
     type Body = NoneBody;
     type Query = ListBucketSpacesParams;
 
@@ -535,5 +547,20 @@ impl ListBucketSpacesOps for Client {
             params: params.unwrap_or_default(),
         })
         .await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_agentic_bucket_info_uppercase_acl_element() {
+        let xml = r#"<AgenticBucketInfo>
+  <Name>demo-123-cn-hangzhou-ab-apsr</Name>
+  <ACL>public-read</ACL>
+</AgenticBucketInfo>"#;
+        let parsed: AgenticBucketInfo = quick_xml::de::from_str(xml).unwrap();
+        assert_eq!(parsed.acl, "public-read");
     }
 }

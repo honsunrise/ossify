@@ -52,6 +52,7 @@ impl Ops for PutObjectLegalHold {
     type Query = PutObjectLegalHoldParams;
 
     fn prepare(self) -> Result<Prepared<PutObjectLegalHoldParams, LegalHold>> {
+        crate::ops::object::validate_optional_version_id(self.params.version_id.as_deref())?;
         Ok(Prepared {
             method: Method::PUT,
             key: Some(self.object_key),
@@ -160,5 +161,17 @@ mod tests {
         .prepare()
         .unwrap();
         assert_eq!(prepared.body.unwrap().status, super::super::ObjectLegalHoldStatus::Off);
+    }
+
+    #[test]
+    fn prepare_rejects_empty_version_id() {
+        let err = PutObjectLegalHold {
+            object_key: "exampleobject".into(),
+            params: PutObjectLegalHoldParams::new().version_id(""),
+            legal_hold: LegalHold::off(),
+        }
+        .prepare()
+        .unwrap_err();
+        assert!(matches!(err, crate::Error::InvalidArgument(_)));
     }
 }

@@ -15,13 +15,17 @@ pub use crate::ops::object::retention::ObjectRetentionMode;
 
 /// Value of the `<ObjectWormEnabled>` element. OSS only accepts `Enabled`; the
 /// feature cannot be disabled after it is turned on.
-#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub enum ObjectWormEnabled {
     /// Object-level WORM is enabled on the bucket.
     #[default]
     #[serde(rename = "Enabled")]
     Enabled,
 }
+
+crate::impl_string_enum_deserialize!(ObjectWormEnabled {
+    "Enabled" => Enabled,
+});
 
 impl ObjectWormEnabled {
     /// Wire representation used by OSS.
@@ -79,6 +83,8 @@ impl DefaultRetention {
             (None, None) => Err("DefaultRetention requires either Days or Years"),
             (Some(_), Some(_)) => Err("DefaultRetention accepts only one of Days or Years"),
             (Some(0), _) | (_, Some(0)) => Err("DefaultRetention Days/Years must be greater than 0"),
+            (Some(days), _) if days > 36_500 => Err("DefaultRetention Days must not exceed 36500"),
+            (_, Some(years)) if years > 100 => Err("DefaultRetention Years must not exceed 100"),
             _ => Ok(()),
         }
     }
@@ -115,6 +121,10 @@ pub struct ObjectWormConfiguration {
     /// `PutObjectRetention`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rule: Option<ObjectWormRule>,
+}
+
+impl crate::response::XmlRoot for ObjectWormConfiguration {
+    const ROOT_TAG: &'static str = "ObjectWormConfiguration";
 }
 
 impl ObjectWormConfiguration {

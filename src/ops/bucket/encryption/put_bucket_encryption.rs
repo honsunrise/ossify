@@ -42,6 +42,10 @@ pub struct ServerSideEncryptionRule {
     pub apply_server_side_encryption_by_default: ApplyServerSideEncryptionByDefault,
 }
 
+impl crate::response::XmlRoot for ServerSideEncryptionRule {
+    const ROOT_TAG: &'static str = "ServerSideEncryptionRule";
+}
+
 pub struct PutBucketEncryption {
     pub rule: ServerSideEncryptionRule,
 }

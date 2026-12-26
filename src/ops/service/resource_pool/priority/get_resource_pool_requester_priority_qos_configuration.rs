@@ -10,7 +10,7 @@ use http::Method;
 use super::types::{PriorityQosConfiguration, RequesterPriorityQosParams};
 use crate::body::NoneBody;
 use crate::error::Result;
-use crate::response::BodyResponseProcessor;
+use crate::response::XmlResponseProcessor;
 use crate::{Client, OperationScope, Ops, Prepared, Request};
 
 /// The `GetResourcePoolRequesterPriorityQosConfiguration` operation.
@@ -19,16 +19,18 @@ pub struct GetResourcePoolRequesterPriorityQosConfiguration {
 }
 
 impl Ops for GetResourcePoolRequesterPriorityQosConfiguration {
-    type Response = BodyResponseProcessor<PriorityQosConfiguration>;
+    type Response = XmlResponseProcessor<PriorityQosConfiguration>;
     type Body = NoneBody;
     type Query = RequesterPriorityQosParams;
 
     const SCOPE: OperationScope = OperationScope::Service;
 
     fn prepare(self) -> Result<Prepared<RequesterPriorityQosParams>> {
+        let params = RequesterPriorityQosParams::new(self.resource_pool);
+        params.validate()?;
         Ok(Prepared {
             method: Method::GET,
-            query: Some(RequesterPriorityQosParams::new(self.resource_pool)),
+            query: Some(params),
             ..Default::default()
         })
     }
@@ -70,5 +72,15 @@ mod tests {
 
         assert_eq!(prepared.method, Method::GET);
         assert!(prepared.body.is_none());
+    }
+
+    #[test]
+    fn prepare_rejects_empty_resource_pool() {
+        let err = GetResourcePoolRequesterPriorityQosConfiguration {
+            resource_pool: String::new(),
+        }
+        .prepare()
+        .unwrap_err();
+        assert!(matches!(err, crate::Error::InvalidArgument(_)));
     }
 }

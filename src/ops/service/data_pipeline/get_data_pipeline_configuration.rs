@@ -11,7 +11,7 @@ use super::common::{ACTION_GET, DataPipelineNameParams};
 use super::configuration::DataPipelineConfiguration;
 use crate::body::NoneBody;
 use crate::error::Result;
-use crate::response::BodyResponseProcessor;
+use crate::response::XmlResponseProcessor;
 use crate::{Client, OperationScope, Ops, Prepared, Request};
 
 /// The `GetDataPipelineConfiguration` operation
@@ -21,7 +21,7 @@ pub struct GetDataPipelineConfiguration {
 }
 
 impl Ops for GetDataPipelineConfiguration {
-    type Response = BodyResponseProcessor<DataPipelineConfiguration>;
+    type Response = XmlResponseProcessor<DataPipelineConfiguration>;
     type Body = NoneBody;
     type Query = DataPipelineNameParams;
 
@@ -30,7 +30,7 @@ impl Ops for GetDataPipelineConfiguration {
     fn prepare(self) -> Result<Prepared<DataPipelineNameParams>> {
         Ok(Prepared {
             method: Method::POST,
-            query: Some(DataPipelineNameParams::new(ACTION_GET, self.data_pipeline_name)),
+            query: Some(DataPipelineNameParams::try_new(ACTION_GET, self.data_pipeline_name)?),
             ..Default::default()
         })
     }
@@ -59,5 +59,20 @@ impl GetDataPipelineConfigurationOps for Client {
             data_pipeline_name: data_pipeline_name.into(),
         })
         .await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn empty_data_pipeline_name_is_rejected() {
+        let err = GetDataPipelineConfiguration {
+            data_pipeline_name: String::new(),
+        }
+        .prepare()
+        .unwrap_err();
+        assert!(matches!(err, crate::Error::InvalidArgument(_)));
     }
 }

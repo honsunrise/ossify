@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use super::Retention;
 use crate::body::ChecksummedXmlBody;
 use crate::error::{Error, Result};
-use crate::response::HeaderResponseProcessor;
+use crate::response::EmptyHeaderResponseProcessor;
 use crate::ser::OnlyKeyField;
 use crate::{Client, Ops, Prepared, Request};
 
@@ -88,11 +88,12 @@ fn validate(retention: &Retention) -> Result<()> {
 }
 
 impl Ops for PutObjectRetention {
-    type Response = HeaderResponseProcessor<PutObjectRetentionResponse>;
+    type Response = EmptyHeaderResponseProcessor<PutObjectRetentionResponse>;
     type Body = ChecksummedXmlBody<Retention>;
     type Query = PutObjectRetentionParams;
 
     fn prepare(self) -> Result<Prepared<PutObjectRetentionParams, Retention>> {
+        crate::ops::object::validate_optional_version_id(self.params.version_id.as_deref())?;
         validate(&self.retention)?;
 
         let mut headers = HeaderMap::new();
@@ -246,6 +247,19 @@ mod tests {
     }
 
     #[test]
+    fn prepare_rejects_empty_version_id() {
+        let err = PutObjectRetention {
+            object_key: "exampleobject".into(),
+            params: PutObjectRetentionParams::new().version_id(""),
+            retention: retention(),
+            options: PutObjectRetentionOptions::default(),
+        }
+        .prepare()
+        .unwrap_err();
+        assert!(matches!(err, Error::InvalidArgument(_)));
+    }
+
+    #[test]
     fn parse_version_id_response_header() {
         let response: PutObjectRetentionResponse = serde_json::from_value(serde_json::json!({
             "x-oss-version-id": "CAEQNhiBgMDJgZCA0BYiIDc4MGZj****",
@@ -256,5 +270,72 @@ mod tests {
 
         let response: PutObjectRetentionResponse = serde_json::from_value(serde_json::json!({})).unwrap();
         assert!(response.version_id.is_none());
+    }
+
+    #[tokio::test]
+    async fn response_processor_enforces_empty_body_and_preserves_version_id() {
+        use http::header::{CONTENT_LENGTH, CONTENT_TYPE};
+        use http::{Response, StatusCode};
+
+        use crate::response::ResponseProcessor;
+
+        let ok_with_version: reqwest::Response = Response::builder()
+            .status(StatusCode::OK)
+            .header("x-oss-version-id", "v1")
+            .header("x-proxy-description", http::HeaderValue::from_bytes("café".as_bytes()).unwrap())
+            .body("")
+            .unwrap()
+            .into();
+        let parsed = <PutObjectRetention as Ops>::Response::from_response(ok_with_version)
+            .await
+            .unwrap();
+        assert_eq!(parsed.version_id.as_deref(), Some("v1"));
+
+        // Non-ASCII bytes in the consumed x-oss-version-id header must still fail conversion.
+        let bad_version: reqwest::Response = Response::builder()
+            .status(StatusCode::OK)
+            .header("x-oss-version-id", http::HeaderValue::from_bytes("café".as_bytes()).unwrap())
+            .body("")
+            .unwrap()
+            .into();
+        let err = <PutObjectRetention as Ops>::Response::from_response(bad_version)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(err, Error::ConvertHeaderValue(_)),
+            "unexpected error: {err:?}"
+        );
+
+        let ok_without_version: reqwest::Response = Response::builder()
+            .status(StatusCode::OK)
+            .body("")
+            .unwrap()
+            .into();
+        let parsed = <PutObjectRetention as Ops>::Response::from_response(ok_without_version)
+            .await
+            .unwrap();
+        assert!(parsed.version_id.is_none());
+
+        let xml_error_on_200: reqwest::Response = Response::builder()
+            .status(StatusCode::OK)
+            .header(CONTENT_TYPE, "application/xml")
+            .body("<Error><Code>AccessDenied</Code><Message>denied</Message></Error>")
+            .unwrap()
+            .into();
+        let err = <PutObjectRetention as Ops>::Response::from_response(xml_error_on_200)
+            .await
+            .unwrap_err();
+        assert!(matches!(err, Error::Other(_)), "unexpected error: {err:?}");
+
+        let bad_204: reqwest::Response = Response::builder()
+            .status(StatusCode::NO_CONTENT)
+            .header(CONTENT_LENGTH, "2")
+            .body("")
+            .unwrap()
+            .into();
+        let err = <PutObjectRetention as Ops>::Response::from_response(bad_204)
+            .await
+            .unwrap_err();
+        assert!(matches!(err, Error::Other(_)), "unexpected error: {err:?}");
     }
 }

@@ -95,3 +95,56 @@ async fn form_redirect_is_visible_only_when_requested() -> Result<()> {
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn streaming_form_upload_decodes_chunked_payload_with_file_last() -> Result<()> {
+    let body = "<PostResponse><Key>dir/stream.bin</Key></PostResponse>";
+    let reply = format!(
+        "HTTP/1.1 201 Created\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    let (addr, captured) = start_server(reply).await?;
+    let fields = BTreeMap::from([
+        ("key".into(), "dir/stream.bin".into()),
+        ("policy".into(), "b64-stream-policy".into()),
+    ]);
+    let chunks: Vec<std::io::Result<bytes::Bytes>> = vec![
+        Ok(bytes::Bytes::from_static(b"\x00chunk-one-")),
+        Ok(bytes::Bytes::from_static(b"chunk-two-")),
+        Ok(bytes::Bytes::from_static(b"\xffchunk-three")),
+    ];
+    let file =
+        PostObjectFile::stream(reqwest::Body::wrap_stream(futures::stream::iter(chunks))).file_name("stream.bin");
+    let response = client(addr)?.post_object(fields, file).await?;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    assert_eq!(response.text().await?, body);
+
+    let request = captured.await??;
+    assert_eq!((&*request.method, &*request.target), ("POST", "/"));
+    assert!(
+        request
+            .header("transfer-encoding")
+            .is_some_and(|v| v.to_ascii_lowercase().contains("chunked")),
+        "expected chunked transfer encoding for unknown-length stream"
+    );
+    let boundary = request
+        .header("content-type")
+        .unwrap()
+        .strip_prefix("multipart/form-data; boundary=")
+        .unwrap();
+    let mut last_part = format!(
+        "--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"stream.bin\"\r\n\r\n"
+    )
+    .into_bytes();
+    last_part.extend_from_slice(b"\x00chunk-one-chunk-two-\xffchunk-three");
+    last_part.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+    let prefix = std::str::from_utf8(
+        request
+            .body
+            .strip_suffix(last_part.as_slice())
+            .expect("streamed file part must arrive intact and last"),
+    )?;
+    assert!(prefix.contains("name=\"key\"\r\n\r\ndir/stream.bin\r\n"));
+    assert!(prefix.contains("name=\"policy\"\r\n\r\nb64-stream-policy\r\n"));
+    Ok(())
+}

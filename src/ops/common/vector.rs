@@ -14,15 +14,19 @@ use serde::{Deserialize, Serialize};
 use serde_with::skip_serializing_none;
 
 /// Vector element data-type. Only `float32` is currently supported.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum VectorDataType {
     #[default]
     Float32,
 }
 
+crate::impl_string_enum_deserialize!(VectorDataType {
+    "float32" => Float32,
+});
+
 /// Distance metric used by a vector index.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum VectorDistanceMetric {
     /// Euclidean (L2) distance. Default when not specified.
@@ -31,6 +35,11 @@ pub enum VectorDistanceMetric {
     Cosine,
 }
 
+crate::impl_string_enum_deserialize!(VectorDistanceMetric {
+    "euclidean" => Euclidean,
+    "cosine" => Cosine,
+});
+
 impl Default for VectorDistanceMetric {
     fn default() -> Self {
         Self::Euclidean
@@ -38,7 +47,7 @@ impl Default for VectorDistanceMetric {
 }
 
 /// Lifecycle status of a vector index.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum VectorIndexStatus {
     Creating,
@@ -50,8 +59,14 @@ pub enum VectorIndexStatus {
     Other(String),
 }
 
+crate::impl_string_enum_deserialize!(VectorIndexStatus {
+    "creating" => Creating,
+    "enable" => Enable,
+    "deleting" => Deleting,
+} other => Other);
+
 /// Index mode returned by `GetVectorIndex` and `ListVectorIndexes`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum VectorIndexMode {
     Standard,
@@ -62,8 +77,13 @@ pub enum VectorIndexMode {
     Other(String),
 }
 
+crate::impl_string_enum_deserialize!(VectorIndexMode {
+    "standard" => Standard,
+    "fusion" => Fusion,
+} other => Other);
+
 /// Valid `fields[].type` values of a Fusion schema.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum FusionFieldType {
     Vector,
@@ -76,8 +96,18 @@ pub enum FusionFieldType {
     GeoPoint,
 }
 
+crate::impl_string_enum_deserialize!(FusionFieldType {
+    "vector" => Vector,
+    "double" => Double,
+    "long" => Long,
+    "bool" => Bool,
+    "string" => String,
+    "ip" => Ip,
+    "geoPoint" => GeoPoint,
+});
+
 /// Distance metric of a Fusion index vector field.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum FusionDistanceMetric {
     Euclidean,
@@ -85,17 +115,28 @@ pub enum FusionDistanceMetric {
     Ip,
 }
 
+crate::impl_string_enum_deserialize!(FusionDistanceMetric {
+    "euclidean" => Euclidean,
+    "cosine" => Cosine,
+    "ip" => Ip,
+});
+
 /// Text analyzer used by a tokenized `string` field.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum FusionAnalyzer {
     Standard,
     Split,
 }
 
+crate::impl_string_enum_deserialize!(FusionAnalyzer {
+    "standard" => Standard,
+    "split" => Split,
+});
+
 /// Parameters accepted by the `standard` and `split` analyzers.
 #[skip_serializing_none]
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FusionAnalyzerParameters {
     /// Case sensitivity. Shared by both analyzers.
@@ -104,6 +145,27 @@ pub struct FusionAnalyzerParameters {
     pub delimit_word: Option<bool>,
     /// Delimiter used by the `split` analyzer.
     pub delimiter: Option<String>,
+}
+
+impl<'de> Deserialize<'de> for FusionAnalyzerParameters {
+    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Wire {
+            case_sensitive: Option<bool>,
+            delimit_word: Option<bool>,
+            delimiter: Option<String>,
+        }
+        let wire = Wire::deserialize(crate::response::MapOnlyStructDeserializer(deserializer))?;
+        Ok(Self {
+            case_sensitive: wire.case_sensitive,
+            delimit_word: wire.delimit_word,
+            delimiter: wire.delimiter,
+        })
+    }
 }
 
 impl FusionAnalyzerParameters {
@@ -129,12 +191,33 @@ impl FusionAnalyzerParameters {
 
 /// Text-search configuration of a `string` field.
 #[skip_serializing_none]
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FusionTextSchema {
     pub enabled: Option<bool>,
     pub analyzer: Option<FusionAnalyzer>,
     pub analyzer_parameters: Option<FusionAnalyzerParameters>,
+}
+
+impl<'de> Deserialize<'de> for FusionTextSchema {
+    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Wire {
+            enabled: Option<bool>,
+            analyzer: Option<FusionAnalyzer>,
+            analyzer_parameters: Option<FusionAnalyzerParameters>,
+        }
+        let wire = Wire::deserialize(crate::response::MapOnlyStructDeserializer(deserializer))?;
+        Ok(Self {
+            enabled: wire.enabled,
+            analyzer: wire.analyzer,
+            analyzer_parameters: wire.analyzer_parameters,
+        })
+    }
 }
 
 impl FusionTextSchema {
@@ -155,7 +238,7 @@ impl FusionTextSchema {
 
 /// One field of a Fusion index schema.
 #[skip_serializing_none]
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FusionFieldSchema {
     pub name: String,
@@ -171,6 +254,40 @@ pub struct FusionFieldSchema {
     pub is_partition_key: Option<bool>,
     pub exact_match: Option<bool>,
     pub text: Option<FusionTextSchema>,
+}
+
+impl<'de> Deserialize<'de> for FusionFieldSchema {
+    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Wire {
+            name: String,
+            #[serde(rename = "type")]
+            field_type: FusionFieldType,
+            data_type: Option<VectorDataType>,
+            dimension: Option<u32>,
+            distance_metric: Option<FusionDistanceMetric>,
+            is_array: Option<bool>,
+            is_partition_key: Option<bool>,
+            exact_match: Option<bool>,
+            text: Option<FusionTextSchema>,
+        }
+        let wire = Wire::deserialize(crate::response::MapOnlyStructDeserializer(deserializer))?;
+        Ok(Self {
+            name: wire.name,
+            field_type: wire.field_type,
+            data_type: wire.data_type,
+            dimension: wire.dimension,
+            distance_metric: wire.distance_metric,
+            is_array: wire.is_array,
+            is_partition_key: wire.is_partition_key,
+            exact_match: wire.exact_match,
+            text: wire.text,
+        })
+    }
 }
 
 impl FusionFieldSchema {
@@ -225,9 +342,23 @@ impl FusionFieldSchema {
 }
 
 /// `schemaConfiguration` of a Fusion index.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct FusionSchemaConfiguration {
     pub fields: Vec<FusionFieldSchema>,
+}
+
+impl<'de> Deserialize<'de> for FusionSchemaConfiguration {
+    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        #[derive(Deserialize)]
+        struct Wire {
+            fields: Vec<FusionFieldSchema>,
+        }
+        let wire = Wire::deserialize(crate::response::MapOnlyStructDeserializer(deserializer))?;
+        Ok(Self { fields: wire.fields })
+    }
 }
 
 impl FusionSchemaConfiguration {
@@ -236,56 +367,63 @@ impl FusionSchemaConfiguration {
     }
 }
 
-/// Metadata block passed in `PutVectorIndex` and echoed back in
-/// `GetVectorIndex` / `ListVectorIndexes`.
-#[skip_serializing_none]
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct VectorIndexMetadata {
-    /// Metadata keys that must not be used in query filters. At most 10 keys;
-    /// each 1–63 bytes, alphanumerics + underscore, must start with a letter
-    /// or underscore.
-    #[serde(rename = "nonFilterableMetadataKeys")]
-    pub non_filterable_metadata_keys: Option<Vec<String>>,
+crate::map_only_json_struct! {
+    /// Metadata block passed in `PutVectorIndex` and echoed back in
+    /// `GetVectorIndex` / `ListVectorIndexes`.
+    #[skip_serializing_none]
+    #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+    pub struct VectorIndexMetadata {
+        /// Metadata keys that must not be used in query filters. At most 10 keys;
+        /// each 1–63 bytes, alphanumerics + underscore, must start with a letter
+        /// or underscore.
+        #[serde(rename = "nonFilterableMetadataKeys")]
+        pub non_filterable_metadata_keys: Option<Vec<String>>,
+    }
 }
 
-/// One vector index, as returned by `GetVectorIndex` (nested under `index`)
-/// and `ListVectorIndexes` (each element of `indexes`).
-#[skip_serializing_none]
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct VectorIndexInfo {
-    /// Index name. `GetVectorIndex` may omit this field; `ListVectorIndexes`
-    /// always sets it.
-    #[serde(rename = "indexName")]
-    pub index_name: Option<String>,
-    /// ARN of the vector bucket that contains the index.
-    #[serde(rename = "bucketArn")]
-    pub bucket_arn: Option<String>,
-    /// Deprecated bucket name returned by older responses.
-    #[serde(rename = "vectorBucketName")]
-    pub vector_bucket_name: Option<String>,
-    #[serde(rename = "createTime")]
-    pub create_time: Option<String>,
-    /// `standard` or `fusion`.
-    pub mode: Option<VectorIndexMode>,
-    #[serde(rename = "dataType")]
-    pub data_type: Option<VectorDataType>,
-    pub dimension: Option<u32>,
-    #[serde(rename = "distanceMetric")]
-    pub distance_metric: Option<VectorDistanceMetric>,
-    pub metadata: Option<VectorIndexMetadata>,
-    /// Full schema of a Fusion index. Returned by `GetVectorIndex`, not by
-    /// `ListVectorIndexes`.
-    #[serde(rename = "schemaConfiguration")]
-    pub schema_configuration: Option<FusionSchemaConfiguration>,
-    pub status: Option<VectorIndexStatus>,
+crate::map_only_json_struct! {
+    /// One vector index, as returned by `GetVectorIndex` (nested under `index`)
+    /// and `ListVectorIndexes` (each element of `indexes`).
+    #[skip_serializing_none]
+    #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+    pub struct VectorIndexInfo {
+        /// Index name. `GetVectorIndex` may omit this field; `ListVectorIndexes`
+        /// always sets it.
+        #[serde(rename = "indexName")]
+        pub index_name: Option<String>,
+        /// ARN of the vector bucket that contains the index.
+        #[serde(rename = "bucketArn")]
+        pub bucket_arn: Option<String>,
+        /// Deprecated bucket name returned by older responses.
+        #[serde(rename = "vectorBucketName")]
+        pub vector_bucket_name: Option<String>,
+        #[serde(rename = "createTime")]
+        pub create_time: Option<String>,
+        /// `standard` or `fusion`.
+        pub mode: Option<VectorIndexMode>,
+        #[serde(rename = "dataType")]
+        pub data_type: Option<VectorDataType>,
+        pub dimension: Option<u32>,
+        #[serde(rename = "distanceMetric")]
+        pub distance_metric: Option<VectorDistanceMetric>,
+        pub metadata: Option<VectorIndexMetadata>,
+        /// Full schema of a Fusion index. Returned by `GetVectorIndex`, not by
+        /// `ListVectorIndexes`.
+        #[serde(rename = "schemaConfiguration")]
+        pub schema_configuration: Option<FusionSchemaConfiguration>,
+        pub status: Option<VectorIndexStatus>,
+    }
 }
 
-/// Raw vector payload. Only `float32` is supported currently, but the JSON
-/// schema keeps the data-type as a wrapper object so future types can be
-/// added without a breaking change.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct VectorData {
-    pub float32: Vec<f32>,
+crate::map_only_json_struct! {
+    /// Raw vector payload. Only `float32` is supported currently, but the JSON
+    /// schema keeps the data-type as a wrapper object so future types can be
+    /// added without a breaking change.
+    #[derive(Debug, Clone, PartialEq, Serialize)]
+    pub struct VectorData {
+        #[serde(deserialize_with = "crate::response::deserialize_finite_f32_vec")]
+        pub float32: Vec<f32>,
+    }
 }
 
 impl VectorData {
@@ -294,22 +432,29 @@ impl VectorData {
     }
 }
 
-/// A single vector, used in write and query requests/responses.
-#[skip_serializing_none]
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-pub struct Vector {
-    /// Primary key (1–1024 UTF-8 bytes). Required on writes; always present
-    /// on reads.
-    pub key: String,
-    /// Vector contents. Always present on writes, and on reads when
-    /// `returnData` is true.
-    pub data: Option<VectorData>,
-    /// Arbitrary per-vector metadata. Total size ≤ 40 KB; filterable portion
-    /// ≤ 2 KB with at most 10 keys.
-    pub metadata: Option<HashMap<String, serde_json::Value>>,
-    /// Set only in `QueryVectors` responses when `returnDistance` is true.
-    /// Lower values indicate higher similarity.
-    pub distance: Option<f32>,
+crate::map_only_json_struct! {
+    /// A single vector, used in write and query requests/responses.
+    #[skip_serializing_none]
+    #[derive(Debug, Clone, Default, PartialEq, Serialize)]
+    pub struct Vector {
+        /// Primary key (1–1024 UTF-8 bytes). Required on writes; always present
+        /// on reads.
+        pub key: String,
+        /// Vector contents. Always present on writes, and on reads when
+        /// `returnData` is true.
+        pub data: Option<VectorData>,
+        /// Arbitrary per-vector metadata. Total size ≤ 40 KB; filterable portion
+        /// ≤ 2 KB with at most 10 keys.
+        #[serde(
+            default,
+            deserialize_with = "crate::response::deserialize_strict_json_map_option"
+        )]
+        pub metadata: Option<HashMap<String, serde_json::Value>>,
+        /// Set only in `QueryVectors` responses when `returnDistance` is true.
+        /// Lower values indicate higher similarity.
+        #[serde(default, deserialize_with = "crate::response::deserialize_finite_f32_option")]
+        pub distance: Option<f32>,
+    }
 }
 
 #[cfg(test)]

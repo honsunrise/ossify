@@ -47,6 +47,9 @@ const FRAME_META_END_CSV: u32 = 0x0080_0006;
 const FRAME_META_END_JSON: u32 = 0x0080_0007;
 
 const MIN_PAYLOAD_LEN: usize = 8; // all payloads start with an 8-byte offset
+/// Upper bound on a single Select frame payload to prevent unbounded buffering
+/// from malformed or hostile frame headers.
+const MAX_PAYLOAD_LEN: usize = 64 * 1024 * 1024;
 
 /// A query output chunk, or a decoded `SelectObject` / `CreateSelectObjectMeta` frame.
 #[derive(Debug, Clone)]
@@ -103,10 +106,10 @@ impl SelectFrame {
     /// against the trailing 4 bytes; a zero server-side CRC is treated as
     /// "skip verification" to match the behaviour of the Go/Python SDKs.
     pub fn decode(buf: &[u8], verify_payload_crc: bool) -> Result<Option<(Self, usize)>> {
-        // Fixed-size header: frame_type(4) + payload_len(4) + header_crc(4) = 12 bytes,
-        // plus at least 8 bytes of payload (the offset) before we can even
-        // identify the frame. So the minimum pre-payload read is 20 bytes.
-        if buf.len() < 20 {
+        // Fixed-size header: frame_type(4) + payload_len(4) + header_crc(4) = 12 bytes.
+        // Validate the declared payload length as soon as the 12-byte header arrives so
+        // corrupt or oversized frames fail immediately without waiting for more bytes.
+        if buf.len() < 12 {
             return Ok(None);
         }
 
@@ -114,7 +117,9 @@ impl SelectFrame {
         let type_bytes = [0, buf[1], buf[2], buf[3]];
         let frame_type = u32::from_be_bytes(type_bytes);
 
-        let payload_len = u32::from_be_bytes([buf[4], buf[5], buf[6], buf[7]]) as usize;
+        let payload_len = usize::try_from(u32::from_be_bytes([buf[4], buf[5], buf[6], buf[7]])).map_err(|_| {
+            Error::Other("select frame payload length exceeds platform address space".into())
+        })?;
         // header CRC at buf[8..12] — documented but not verified by SDKs.
 
         if payload_len < MIN_PAYLOAD_LEN {
@@ -122,18 +127,28 @@ impl SelectFrame {
                 "select frame payload too short: {payload_len} < {MIN_PAYLOAD_LEN}"
             )));
         }
+        if payload_len > MAX_PAYLOAD_LEN {
+            return Err(Error::Other(format!(
+                "select frame payload too large: {payload_len} > {MAX_PAYLOAD_LEN}"
+            )));
+        }
 
-        let total_len = 12 + payload_len + 4; // header + payload + payload CRC
+        let payload_end = 12usize
+            .checked_add(payload_len)
+            .ok_or_else(|| Error::Other("select frame length overflow".into()))?;
+        let total_len = payload_end
+            .checked_add(4)
+            .ok_or_else(|| Error::Other("select frame length overflow".into()))?; // header + payload + payload CRC
         if buf.len() < total_len {
             return Ok(None);
         }
 
-        let payload = &buf[12..12 + payload_len];
+        let payload = &buf[12..payload_end];
         let server_crc = u32::from_be_bytes([
-            buf[12 + payload_len],
-            buf[12 + payload_len + 1],
-            buf[12 + payload_len + 2],
-            buf[12 + payload_len + 3],
+            buf[payload_end],
+            buf[payload_end + 1],
+            buf[payload_end + 2],
+            buf[payload_end + 3],
         ]);
 
         if verify_payload_crc && server_crc != 0 {
@@ -236,6 +251,39 @@ fn decode_payload(frame_type: u32, payload: &[u8]) -> Result<SelectFrame> {
     }
 }
 
+/// Expected terminal frame kind for a framed Select response stream.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ExpectedTerminalFrame {
+    /// Accept any documented terminal frame (`End`, `MetaEndCsv`, `MetaEndJson`).
+    Any,
+    /// Expect [`SelectFrame::End`] (`SelectObject`).
+    End,
+    /// Expect [`SelectFrame::MetaEndCsv`] (`CreateSelectCsvObjectMeta`).
+    MetaEndCsv,
+    /// Expect [`SelectFrame::MetaEndJson`] (`CreateSelectJsonObjectMeta`).
+    MetaEndJson,
+}
+
+impl ExpectedTerminalFrame {
+    fn matches(self, frame: &SelectFrame) -> bool {
+        match self {
+            Self::Any => frame.terminal_status().is_some(),
+            Self::End => matches!(frame, SelectFrame::End { .. }),
+            Self::MetaEndCsv => matches!(frame, SelectFrame::MetaEndCsv { .. }),
+            Self::MetaEndJson => matches!(frame, SelectFrame::MetaEndJson { .. }),
+        }
+    }
+
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Any => "terminal frame",
+            Self::End => "End",
+            Self::MetaEndCsv => "MetaEndCsv",
+            Self::MetaEndJson => "MetaEndJson",
+        }
+    }
+}
+
 /// Streaming decoder that adapts a raw byte stream (typically a
 /// `reqwest::Response::bytes_stream()`) into a stream of [`SelectFrame`]s.
 pub struct SelectFrameStream<S> {
@@ -243,15 +291,25 @@ pub struct SelectFrameStream<S> {
     buffer: BytesMut,
     exhausted: bool,
     verify_payload_crc: bool,
+    expected_terminal: ExpectedTerminalFrame,
 }
 
 impl<S> SelectFrameStream<S> {
     pub fn new(inner: S, verify_payload_crc: bool) -> Self {
+        Self::with_expected_terminal(inner, verify_payload_crc, ExpectedTerminalFrame::Any)
+    }
+
+    pub(crate) fn with_expected_terminal(
+        inner: S,
+        verify_payload_crc: bool,
+        expected_terminal: ExpectedTerminalFrame,
+    ) -> Self {
         Self {
             inner,
             buffer: BytesMut::new(),
             exhausted: false,
             verify_payload_crc,
+            expected_terminal,
         }
     }
 }
@@ -271,7 +329,21 @@ where
             match SelectFrame::decode(&self.buffer, self.verify_payload_crc) {
                 Ok(Some((frame, consumed))) => {
                     self.buffer.advance(consumed);
-                    self.exhausted = frame.terminal_status().is_some();
+                    if frame.terminal_status().is_some() {
+                        self.exhausted = true;
+                        if !self.expected_terminal.matches(&frame) {
+                            let got = match frame {
+                                SelectFrame::End { .. } => "End",
+                                SelectFrame::MetaEndCsv { .. } => "MetaEndCsv",
+                                SelectFrame::MetaEndJson { .. } => "MetaEndJson",
+                                _ => "unknown",
+                            };
+                            return Poll::Ready(Some(Err(Error::Other(format!(
+                                "unexpected select terminal frame: expected {}, got {got}",
+                                self.expected_terminal.as_str()
+                            )))));
+                        }
+                    }
                     return Poll::Ready(Some(Ok(frame)));
                 },
                 Ok(None) => {},
@@ -350,7 +422,7 @@ mod tests {
         let payload = 42u64.to_be_bytes();
         let bytes = encode_frame(FRAME_CONTINUOUS, &payload);
         let (frame, _) = SelectFrame::decode(&bytes, false).unwrap().unwrap();
-        matches!(frame, SelectFrame::Continuous { offset: 42 });
+        assert!(matches!(frame, SelectFrame::Continuous { offset: 42 }));
     }
 
     #[test]
@@ -502,5 +574,84 @@ mod tests {
         bytes[len - 4..].copy_from_slice(&[0, 0, 0, 0]);
         let result = SelectFrame::decode(&bytes, true).unwrap();
         assert!(result.is_some());
+    }
+
+    #[tokio::test]
+    async fn oversized_frame_header_is_rejected_without_buffering_body() {
+        for (declared_len, expected) in [
+            (u32::MAX, "too large"),
+            ((MAX_PAYLOAD_LEN + 1) as u32, "too large"),
+            ((MIN_PAYLOAD_LEN - 1) as u32, "too short"),
+        ] {
+            // Only the 12-byte fixed header is needed to reject invalid payload lengths immediately.
+            let mut header = Vec::with_capacity(12);
+            header.extend_from_slice(&(FRAME_DATA | (1u32 << 24)).to_be_bytes());
+            header.extend_from_slice(&declared_len.to_be_bytes());
+            header.extend_from_slice(&0u32.to_be_bytes());
+
+            let err = SelectFrame::decode(&header, false).unwrap_err();
+            assert!(format!("{err}").contains(expected), "err={err}");
+
+            let mut stream = SelectFrameStream::new(futures::stream::iter([Ok(Bytes::from(header))]), false);
+            assert!(matches!(stream.next().await, Some(Err(_))));
+            assert!(stream.next().await.is_none());
+        }
+    }
+
+    #[tokio::test]
+    async fn mismatched_terminal_frame_errors_once_and_exhausts_stream() {
+        let mut end_payload = Vec::new();
+        end_payload.extend_from_slice(&0u64.to_be_bytes());
+        end_payload.extend_from_slice(&0u64.to_be_bytes());
+        end_payload.extend_from_slice(&200u32.to_be_bytes());
+        let end_frame = Bytes::from(encode_frame(FRAME_END, &end_payload));
+
+        let mut csv_meta_payload = Vec::new();
+        csv_meta_payload.extend_from_slice(&0u64.to_be_bytes());
+        csv_meta_payload.extend_from_slice(&0u64.to_be_bytes());
+        csv_meta_payload.extend_from_slice(&200u32.to_be_bytes());
+        csv_meta_payload.extend_from_slice(&1u32.to_be_bytes());
+        csv_meta_payload.extend_from_slice(&2u64.to_be_bytes());
+        csv_meta_payload.extend_from_slice(&3u32.to_be_bytes());
+        let csv_meta_frame = Bytes::from(encode_frame(FRAME_META_END_CSV, &csv_meta_payload));
+
+        let mut json_meta_payload = Vec::new();
+        json_meta_payload.extend_from_slice(&0u64.to_be_bytes());
+        json_meta_payload.extend_from_slice(&0u64.to_be_bytes());
+        json_meta_payload.extend_from_slice(&200u32.to_be_bytes());
+        json_meta_payload.extend_from_slice(&1u32.to_be_bytes());
+        json_meta_payload.extend_from_slice(&2u64.to_be_bytes());
+        let json_meta_frame = Bytes::from(encode_frame(FRAME_META_END_JSON, &json_meta_payload));
+
+        // Matching terminal frames succeed and then end cleanly.
+        for (expected, frame) in [
+            (ExpectedTerminalFrame::End, end_frame.clone()),
+            (ExpectedTerminalFrame::MetaEndCsv, csv_meta_frame.clone()),
+            (ExpectedTerminalFrame::MetaEndJson, json_meta_frame.clone()),
+        ] {
+            let mut stream = SelectFrameStream::with_expected_terminal(
+                futures::stream::iter([Ok(frame)]),
+                true,
+                expected,
+            );
+            assert!(matches!(stream.next().await, Some(Ok(_))));
+            assert!(stream.next().await.is_none());
+        }
+
+        // Mismatched terminal frames fail once with a protocol error and stop the stream.
+        for (expected, wrong_frame) in [
+            (ExpectedTerminalFrame::End, csv_meta_frame.clone()),
+            (ExpectedTerminalFrame::MetaEndCsv, json_meta_frame.clone()),
+            (ExpectedTerminalFrame::MetaEndJson, end_frame.clone()),
+        ] {
+            let mut stream = SelectFrameStream::with_expected_terminal(
+                futures::stream::iter([Ok(wrong_frame)]),
+                true,
+                expected,
+            );
+            let err = stream.next().await.unwrap().unwrap_err();
+            assert!(format!("{err}").contains("unexpected select terminal frame"), "err={err}");
+            assert!(stream.next().await.is_none());
+        }
     }
 }

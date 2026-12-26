@@ -11,8 +11,8 @@ use http::Method;
 
 use super::{DescribeJobParams, DescribeJobResult};
 use crate::body::NoneBody;
-use crate::error::Result;
-use crate::response::BodyResponseProcessor;
+use crate::error::{Error, Result};
+use crate::response::XmlResponseProcessor;
 use crate::{Client, OperationScope, Ops, Prepared, Request};
 
 /// The `DescribeJob` operation.
@@ -23,14 +23,16 @@ pub struct DescribeJob {
 impl Ops for DescribeJob {
     const SCOPE: OperationScope = OperationScope::Service;
 
-    type Response = BodyResponseProcessor<DescribeJobResult>;
+    type Response = XmlResponseProcessor<DescribeJobResult>;
     type Body = NoneBody;
     type Query = DescribeJobParams;
 
     fn prepare(self) -> Result<Prepared<DescribeJobParams>> {
+        let params = DescribeJobParams::new(self.batch_job_id);
+        params.validate().map_err(Error::InvalidArgument)?;
         Ok(Prepared {
             method: Method::GET,
-            query: Some(DescribeJobParams::new(self.batch_job_id)),
+            query: Some(params),
             ..Default::default()
         })
     }
@@ -75,5 +77,15 @@ mod tests {
             crate::ser::to_string(prepared.query.as_ref().unwrap()).unwrap(),
             "batchJob&batchJobId=job-id"
         );
+    }
+
+    #[test]
+    fn prepare_rejects_empty_batch_job_id() {
+        let error = DescribeJob {
+            batch_job_id: String::new(),
+        }
+        .prepare()
+        .unwrap_err();
+        assert!(matches!(error, Error::InvalidArgument(_)));
     }
 }

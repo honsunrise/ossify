@@ -36,7 +36,7 @@ impl Ops for DeleteDataPipelineConfiguration {
     fn prepare(self) -> Result<Prepared<DataPipelineNameParams>> {
         Ok(Prepared {
             method: Method::POST,
-            query: Some(DataPipelineNameParams::new(ACTION_DELETE, self.data_pipeline_name)),
+            query: Some(DataPipelineNameParams::try_new(ACTION_DELETE, self.data_pipeline_name)?),
             ..Default::default()
         })
     }
@@ -79,7 +79,7 @@ impl Ops for PauseDataPipeline {
     fn prepare(self) -> Result<Prepared<DataPipelineNameParams>> {
         Ok(Prepared {
             method: Method::POST,
-            query: Some(DataPipelineNameParams::new(ACTION_PAUSE, self.data_pipeline_name)),
+            query: Some(DataPipelineNameParams::try_new(ACTION_PAUSE, self.data_pipeline_name)?),
             ..Default::default()
         })
     }
@@ -117,7 +117,7 @@ impl Ops for RestartDataPipeline {
     fn prepare(self) -> Result<Prepared<DataPipelineNameParams>> {
         Ok(Prepared {
             method: Method::POST,
-            query: Some(DataPipelineNameParams::new(ACTION_RESTART, self.data_pipeline_name)),
+            query: Some(DataPipelineNameParams::try_new(ACTION_RESTART, self.data_pipeline_name)?),
             ..Default::default()
         })
     }
@@ -140,5 +140,35 @@ impl RestartDataPipelineOps for Client {
             data_pipeline_name: data_pipeline_name.into(),
         })
         .await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn empty_data_pipeline_name_is_rejected_by_lifecycle_ops() {
+        assert!(matches!(
+            DeleteDataPipelineConfiguration {
+                data_pipeline_name: String::new(),
+            }
+            .prepare(),
+            Err(crate::Error::InvalidArgument(_))
+        ));
+        assert!(matches!(
+            PauseDataPipeline {
+                data_pipeline_name: String::new(),
+            }
+            .prepare(),
+            Err(crate::Error::InvalidArgument(_))
+        ));
+        assert!(matches!(
+            RestartDataPipeline {
+                data_pipeline_name: String::new(),
+            }
+            .prepare(),
+            Err(crate::Error::InvalidArgument(_))
+        ));
     }
 }

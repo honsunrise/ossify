@@ -46,6 +46,15 @@ impl PriorityQosParams {
             resource_pool: resource_pool.into(),
         }
     }
+
+    pub(crate) fn validate(&self) -> crate::Result<()> {
+        if self.resource_pool.is_empty() {
+            return Err(crate::Error::InvalidArgument(
+                "resource_pool must not be empty".into(),
+            ));
+        }
+        Ok(())
+    }
 }
 
 /// Query parameters shared by the three requester priority QoS operations
@@ -64,6 +73,15 @@ impl RequesterPriorityQosParams {
             requester_priority_qos: OnlyKeyField,
             resource_pool: resource_pool.into(),
         }
+    }
+
+    pub(crate) fn validate(&self) -> crate::Result<()> {
+        if self.resource_pool.is_empty() {
+            return Err(crate::Error::InvalidArgument(
+                "resource_pool must not be empty".into(),
+            ));
+        }
+        Ok(())
     }
 }
 
@@ -92,6 +110,10 @@ pub struct PriorityQosConfiguration {
     /// Per-priority-level rules.
     #[serde(rename = "QosPriorityLevelConfiguration", default)]
     pub qos_priority_level_configurations: Vec<PriorityLevelConfiguration>,
+}
+
+impl crate::response::XmlRoot for PriorityQosConfiguration {
+    const ROOT_TAG: &'static str = "PriorityQosConfiguration";
 }
 
 impl PriorityQosConfiguration {

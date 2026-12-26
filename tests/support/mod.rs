@@ -30,7 +30,7 @@ pub async fn start_server(response: String) -> Result<(SocketAddr, JoinHandle<Re
 }
 
 async fn capture(listener: TcpListener, response: String) -> Result<Captured> {
-    let (stream, _) = listener.accept().await?;
+    let (stream, _) = tokio::time::timeout(std::time::Duration::from_secs(10), listener.accept()).await??;
     let mut reader = BufReader::new(stream);
     let mut line = String::new();
     reader.read_line(&mut line).await?;
@@ -41,6 +41,7 @@ async fn capture(listener: TcpListener, response: String) -> Result<Captured> {
 
     let mut headers = Vec::new();
     let mut length = 0;
+    let mut chunked = false;
     loop {
         line.clear();
         ensure!(reader.read_line(&mut line).await? != 0, "incomplete request headers");
@@ -53,11 +54,48 @@ async fn capture(listener: TcpListener, response: String) -> Result<Captured> {
         let value = value.trim();
         if name.eq_ignore_ascii_case("content-length") {
             length = value.parse()?;
+        } else if name.eq_ignore_ascii_case("transfer-encoding")
+            && value.to_ascii_lowercase().contains("chunked")
+        {
+            chunked = true;
         }
         headers.push((name.to_string(), value.to_string()));
     }
-    let mut body = vec![0; length];
-    reader.read_exact(&mut body).await?;
+    let body = if chunked {
+        let mut body = Vec::new();
+        loop {
+            line.clear();
+            ensure!(reader.read_line(&mut line).await? != 0, "incomplete chunk size line");
+            let size_hex = line
+                .trim_end_matches(['\r', '\n'])
+                .split(';')
+                .next()
+                .unwrap_or_default()
+                .trim();
+            let size = usize::from_str_radix(size_hex, 16)?;
+            if size == 0 {
+                loop {
+                    line.clear();
+                    ensure!(reader.read_line(&mut line).await? != 0, "incomplete chunk trailer");
+                    if line == "\r\n" {
+                        break;
+                    }
+                }
+                break;
+            }
+            let start = body.len();
+            body.resize(start + size, 0);
+            reader.read_exact(&mut body[start..]).await?;
+            let mut crlf = [0u8; 2];
+            reader.read_exact(&mut crlf).await?;
+            ensure!(&crlf == b"\r\n", "missing CRLF after chunk payload");
+        }
+        body
+    } else {
+        let mut body = vec![0; length];
+        reader.read_exact(&mut body).await?;
+        body
+    };
     reader.get_mut().write_all(response.as_bytes()).await?;
     reader.get_mut().shutdown().await?;
     Ok(Captured {

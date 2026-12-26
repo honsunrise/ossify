@@ -27,7 +27,7 @@ struct CapturedRequest {
 }
 
 async fn capture_request(listener: TcpListener, response: &'static [u8]) -> Result<CapturedRequest> {
-    let (stream, _) = listener.accept().await?;
+    let (stream, _) = tokio::time::timeout(std::time::Duration::from_secs(10), listener.accept()).await??;
     let mut reader = BufReader::new(stream);
 
     let mut request_line = String::new();

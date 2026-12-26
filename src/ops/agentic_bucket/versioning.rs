@@ -16,7 +16,7 @@ use serde::Serialize;
 use crate::body::{NoneBody, XMLBody};
 use crate::error::Result;
 use crate::ops::bucket::{VersioningConfiguration, VersioningStatus};
-use crate::response::{BodyResponseProcessor, EmptyResponseProcessor};
+use crate::response::{EmptyResponseProcessor, XmlResponseProcessor};
 use crate::ser::OnlyKeyField;
 use crate::{Client, Ops, Prepared, Request};
 
@@ -69,7 +69,7 @@ impl PutAgenticBucketVersioningOps for Client {
 pub struct GetAgenticBucketVersioning;
 
 impl Ops for GetAgenticBucketVersioning {
-    type Response = BodyResponseProcessor<VersioningConfiguration>;
+    type Response = XmlResponseProcessor<VersioningConfiguration>;
     type Body = NoneBody;
     type Query = AgenticBucketVersioningParams;
 

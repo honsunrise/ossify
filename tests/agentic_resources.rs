@@ -144,6 +144,7 @@ async fn create_get_delete_agentic_bucket_wire() -> Result<()> {
     assert!(request.body.is_empty());
     assert_eq!(info.name, FULL_BUCKET);
     assert_eq!(info.owner, "1234567890123456");
+    assert_eq!(info.acl, "private");
     assert_eq!(info.public_access_block, "true");
     assert_eq!(info.versioning, "Disabled");
     assert!(info.bucket_policy.is_empty());
@@ -383,6 +384,7 @@ async fn agentic_versioning_policy_and_public_access_block_wire() -> Result<()> 
     let request = server.await??;
     assert_eq!(request.target, format!("/{FULL_BUCKET}/?agenticBucket&policy"));
     assert_eq!(request.header("content-type"), Some("application/json"));
+    assert!(request.header("content-md5").is_some());
     assert_eq!(request.body.as_slice(), policy.as_slice());
 
     let (addr, server) = start_server(json_response(std::str::from_utf8(policy)?)).await?;

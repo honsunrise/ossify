@@ -15,7 +15,7 @@ use serde::Serialize;
 use super::LegalHold;
 use crate::body::NoneBody;
 use crate::error::Result;
-use crate::response::BodyResponseProcessor;
+use crate::response::XmlResponseProcessor;
 use crate::ser::OnlyKeyField;
 use crate::{Client, Ops, Prepared, Request};
 
@@ -47,11 +47,12 @@ pub struct GetObjectLegalHold {
 }
 
 impl Ops for GetObjectLegalHold {
-    type Response = BodyResponseProcessor<LegalHold>;
+    type Response = XmlResponseProcessor<LegalHold>;
     type Body = NoneBody;
     type Query = GetObjectLegalHoldParams;
 
     fn prepare(self) -> Result<Prepared<GetObjectLegalHoldParams>> {
+        crate::ops::object::validate_optional_version_id(self.params.version_id.as_deref())?;
         Ok(Prepared {
             method: Method::GET,
             key: Some(self.object_key),
@@ -126,5 +127,35 @@ mod tests {
         let xml = "<LegalHold><Status>OFF</Status></LegalHold>";
         let parsed: LegalHold = quick_xml::de::from_str(xml).unwrap();
         assert_eq!(parsed.status, ObjectLegalHoldStatus::Off);
+    }
+
+    #[test]
+    fn prepare_rejects_empty_version_id() {
+        let err = GetObjectLegalHold {
+            object_key: "exampleobject".into(),
+            params: GetObjectLegalHoldParams::new().version_id(""),
+        }
+        .prepare()
+        .unwrap_err();
+        assert!(matches!(err, crate::Error::InvalidArgument(_)));
+    }
+
+    #[tokio::test]
+    async fn response_processor_rejects_wrong_xml_root_with_valid_status_field() {
+        use http::header::CONTENT_TYPE;
+        use http::{Response, StatusCode};
+
+        use crate::response::ResponseProcessor;
+
+        let wrong: reqwest::Response = Response::builder()
+            .status(StatusCode::OK)
+            .header(CONTENT_TYPE, "application/xml")
+            .body("<Unexpected><Status>OFF</Status></Unexpected>")
+            .unwrap()
+            .into();
+        let err = <GetObjectLegalHold as Ops>::Response::from_response(wrong)
+            .await
+            .unwrap_err();
+        assert!(matches!(err, crate::Error::Other(_)), "unexpected error: {err:?}");
     }
 }

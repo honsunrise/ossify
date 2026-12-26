@@ -16,7 +16,7 @@ use serde::Serialize;
 use super::ObjectWormConfiguration;
 use crate::body::NoneBody;
 use crate::error::Result;
-use crate::response::BodyResponseProcessor;
+use crate::response::XmlResponseProcessor;
 use crate::ser::OnlyKeyField;
 use crate::{Client, Ops, Prepared, Request};
 
@@ -37,7 +37,7 @@ impl GetBucketObjectWormConfigurationParams {
 pub struct GetBucketObjectWormConfiguration;
 
 impl Ops for GetBucketObjectWormConfiguration {
-    type Response = BodyResponseProcessor<ObjectWormConfiguration>;
+    type Response = XmlResponseProcessor<ObjectWormConfiguration>;
     type Body = NoneBody;
     type Query = GetBucketObjectWormConfigurationParams;
 

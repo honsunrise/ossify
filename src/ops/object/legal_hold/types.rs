@@ -11,7 +11,7 @@
 use serde::{Deserialize, Serialize};
 
 /// Legal hold status (`ON` or `OFF`).
-#[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize)]
 pub enum ObjectLegalHoldStatus {
     /// The object version is under legal hold and cannot be deleted.
     #[serde(rename = "ON")]
@@ -20,6 +20,11 @@ pub enum ObjectLegalHoldStatus {
     #[serde(rename = "OFF")]
     Off,
 }
+
+crate::impl_string_enum_deserialize!(ObjectLegalHoldStatus {
+    "ON" => On,
+    "OFF" => Off,
+});
 
 impl ObjectLegalHoldStatus {
     /// Wire representation used by OSS.
@@ -44,6 +49,10 @@ impl AsRef<str> for ObjectLegalHoldStatus {
 pub struct LegalHold {
     /// Legal hold status.
     pub status: ObjectLegalHoldStatus,
+}
+
+impl crate::response::XmlRoot for LegalHold {
+    const ROOT_TAG: &'static str = "LegalHold";
 }
 
 impl LegalHold {

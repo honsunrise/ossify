@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use crate::body::JSONBody;
 use crate::error::Result;
 use crate::ops::common::VectorIndexInfo;
-use crate::response::BodyResponseProcessor;
+use crate::response::JsonResponseProcessor;
 use crate::ser::OnlyKeyField;
 use crate::{Client, OperationScope, Ops, Prepared, Request};
 
@@ -27,9 +27,23 @@ pub struct GetVectorIndexRequest {
 }
 
 /// Root object of the `GetVectorIndex` response.
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Default)]
 pub struct GetVectorIndexResult {
     pub index: VectorIndexInfo,
+}
+
+impl<'de> Deserialize<'de> for GetVectorIndexResult {
+    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        #[derive(Deserialize)]
+        struct Wire {
+            index: VectorIndexInfo,
+        }
+        let wire = Wire::deserialize(crate::response::MapOnlyStructDeserializer(deserializer))?;
+        Ok(Self { index: wire.index })
+    }
 }
 
 pub struct GetVectorIndex {
@@ -39,7 +53,7 @@ pub struct GetVectorIndex {
 impl Ops for GetVectorIndex {
     const SCOPE: OperationScope = OperationScope::VectorBucket;
 
-    type Response = BodyResponseProcessor<GetVectorIndexResult>;
+    type Response = JsonResponseProcessor<GetVectorIndexResult>;
     type Body = JSONBody<GetVectorIndexRequest>;
     type Query = GetVectorIndexParams;
 

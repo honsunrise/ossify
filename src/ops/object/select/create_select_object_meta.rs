@@ -15,7 +15,7 @@ use http::Method;
 use serde::Serialize;
 use serde_with::skip_serializing_none;
 
-use super::frame::{SelectFrame, SelectFrameStream};
+use super::frame::{ExpectedTerminalFrame, SelectFrame, SelectFrameStream};
 use super::select_object::{CsvInputSerialization, JsonInputSerialization, SelectCompressionType};
 use crate::body::ChecksummedXmlBody;
 use crate::error::Result;
@@ -201,7 +201,11 @@ impl CreateSelectObjectMetaOps for Client {
             })
             .await?;
         // Meta requests don't expose EnablePayloadCrc; skip verification.
-        Ok(SelectFrameStream::new(resp.bytes_stream(), false))
+        Ok(SelectFrameStream::with_expected_terminal(
+            resp.bytes_stream(),
+            false,
+            ExpectedTerminalFrame::MetaEndCsv,
+        ))
     }
 
     async fn create_select_json_object_meta(
@@ -215,7 +219,11 @@ impl CreateSelectObjectMetaOps for Client {
                 request,
             })
             .await?;
-        Ok(SelectFrameStream::new(resp.bytes_stream(), false))
+        Ok(SelectFrameStream::with_expected_terminal(
+            resp.bytes_stream(),
+            false,
+            ExpectedTerminalFrame::MetaEndJson,
+        ))
     }
 }
 

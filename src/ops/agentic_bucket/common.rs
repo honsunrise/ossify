@@ -40,13 +40,18 @@ pub struct AgenticBucketParams {
 }
 
 /// Enabled/Disabled state accepted by [`PutAgenticBucketStatus`](crate::ops::agentic_bucket::PutAgenticBucketStatus).
-#[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize)]
 pub enum AgenticBucketStatus {
     /// New Bucket Spaces can be created under the Agentic Bucket.
     Enabled,
     /// New Bucket Spaces cannot be created. Also a precondition for deletion.
     Disabled,
 }
+
+crate::impl_string_enum_deserialize!(AgenticBucketStatus {
+    "Enabled" => Enabled,
+    "Disabled" => Disabled,
+});
 
 impl AgenticBucketStatus {
     /// Wire form used by the `status` query parameter.

@@ -12,3 +12,7 @@ use serde::{Deserialize, Serialize};
 pub struct PublicAccessBlockConfiguration {
     pub block_public_access: bool,
 }
+
+impl crate::response::XmlRoot for PublicAccessBlockConfiguration {
+    const ROOT_TAG: &'static str = "PublicAccessBlockConfiguration";
+}

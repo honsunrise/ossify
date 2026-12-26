@@ -17,7 +17,7 @@ use crate::body::ZeroBody;
 use crate::error::Result;
 use crate::ops::bucket::AccessControlPolicy;
 use crate::ops::common::BucketAcl;
-use crate::response::{BodyResponseProcessor, EmptyResponseProcessor};
+use crate::response::{EmptyResponseProcessor, XmlResponseProcessor};
 use crate::ser::OnlyKeyField;
 use crate::{Client, Ops, Prepared, Request};
 
@@ -72,7 +72,7 @@ impl PutAgenticBucketAclOps for Client {
 pub struct GetAgenticBucketAcl;
 
 impl Ops for GetAgenticBucketAcl {
-    type Response = BodyResponseProcessor<AccessControlPolicy>;
+    type Response = XmlResponseProcessor<AccessControlPolicy>;
     type Body = crate::body::NoneBody;
     type Query = AgenticBucketAclParams;
 

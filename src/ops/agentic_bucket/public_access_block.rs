@@ -18,7 +18,7 @@ use serde::Serialize;
 use crate::body::{NoneBody, XMLBody};
 use crate::error::Result;
 use crate::ops::common::PublicAccessBlockConfiguration;
-use crate::response::{BodyResponseProcessor, EmptyResponseProcessor};
+use crate::response::{EmptyResponseProcessor, XmlResponseProcessor};
 use crate::ser::OnlyKeyField;
 use crate::{Client, Ops, Prepared, Request};
 
@@ -76,7 +76,7 @@ impl PutAgenticBucketPublicAccessBlockOps for Client {
 pub struct GetAgenticBucketPublicAccessBlock;
 
 impl Ops for GetAgenticBucketPublicAccessBlock {
-    type Response = BodyResponseProcessor<PublicAccessBlockConfiguration>;
+    type Response = XmlResponseProcessor<PublicAccessBlockConfiguration>;
     type Body = NoneBody;
     type Query = AgenticBucketPublicAccessBlockParams;
 

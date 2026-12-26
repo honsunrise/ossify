@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use crate::body::NoneBody;
 use crate::error::Result;
 use crate::ops::common::AccessPointForObjectProcessSummary;
-use crate::response::BodyResponseProcessor;
+use crate::response::XmlResponseProcessor;
 use crate::ser::OnlyKeyField;
 use crate::{Client, OperationScope, Ops, Prepared, Request};
 
@@ -46,13 +46,17 @@ pub struct ListAccessPointsForObjectProcessResult {
     pub access_points_for_object_process: Option<AccessPointsForObjectProcessList>,
 }
 
+impl crate::response::XmlRoot for ListAccessPointsForObjectProcessResult {
+    const ROOT_TAG: &'static str = "ListAccessPointsForObjectProcessResult";
+}
+
 pub struct ListAccessPointsForObjectProcess {
     pub max_keys: Option<u32>,
     pub continuation_token: Option<String>,
 }
 
 impl Ops for ListAccessPointsForObjectProcess {
-    type Response = BodyResponseProcessor<ListAccessPointsForObjectProcessResult>;
+    type Response = XmlResponseProcessor<ListAccessPointsForObjectProcessResult>;
     type Body = NoneBody;
     type Query = ListAccessPointsForObjectProcessParams;
 

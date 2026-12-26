@@ -28,13 +28,13 @@ use serde_with::skip_serializing_none;
 use super::EncryptionConfiguration;
 use crate::Client;
 use crate::error::{Error, Result};
-use crate::response::{BodyResponseProcessor, EmptyResponseProcessor};
+use crate::response::{EmptyResponseProcessor, JsonResponseProcessor};
 
 /// Table format accepted by `CreateTable`.
 ///
 /// OSS Tables currently creates Iceberg tables only; unknown future values
 /// are preserved through [`TableFormat::Other`].
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub enum TableFormat {
     /// Apache Iceberg table (`ICEBERG` on the wire).
     #[serde(rename = "ICEBERG")]
@@ -43,6 +43,10 @@ pub enum TableFormat {
     #[serde(untagged)]
     Other(String),
 }
+
+crate::impl_string_enum_deserialize!(TableFormat {
+    "ICEBERG" => Iceberg,
+} other => Other);
 
 impl Default for TableFormat {
     fn default() -> Self {
@@ -57,7 +61,7 @@ impl Default for TableFormat {
 /// [`IcebergFieldType::Primitive`] keeps the wire string. Struct, list and
 /// map types are modelled explicitly and may nest recursively through
 /// [`IcebergFieldType::Nested`].
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(untagged)]
 pub enum IcebergFieldType {
     /// A primitive type name, for example `long` or `decimal(10,2)`.
@@ -66,6 +70,316 @@ pub enum IcebergFieldType {
     Nested(IcebergNestedType),
     /// Forward-compatibility escape hatch for a future nested type.
     Other(serde_json::Value),
+}
+
+struct StrictJsonValue(serde_json::Value);
+
+impl<'de> Deserialize<'de> for StrictJsonValue {
+    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        struct StrictJsonValueVisitor;
+
+        impl<'de> serde::de::Visitor<'de> for StrictJsonValueVisitor {
+            type Value = StrictJsonValue;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("a JSON value without duplicate object keys")
+            }
+
+            fn visit_bool<E: serde::de::Error>(self, v: bool) -> std::result::Result<Self::Value, E> {
+                Ok(StrictJsonValue(serde_json::Value::Bool(v)))
+            }
+
+            fn visit_i64<E: serde::de::Error>(self, v: i64) -> std::result::Result<Self::Value, E> {
+                Ok(StrictJsonValue(serde_json::Value::Number(v.into())))
+            }
+
+            fn visit_u64<E: serde::de::Error>(self, v: u64) -> std::result::Result<Self::Value, E> {
+                Ok(StrictJsonValue(serde_json::Value::Number(v.into())))
+            }
+
+            fn visit_i128<E: serde::de::Error>(self, v: i128) -> std::result::Result<Self::Value, E> {
+                serde_json::Number::from_i128(v)
+                    .map(|n| StrictJsonValue(serde_json::Value::Number(n)))
+                    .ok_or_else(|| E::custom(format!("i128 JSON number out of range: {v}")))
+            }
+
+            fn visit_u128<E: serde::de::Error>(self, v: u128) -> std::result::Result<Self::Value, E> {
+                serde_json::Number::from_u128(v)
+                    .map(|n| StrictJsonValue(serde_json::Value::Number(n)))
+                    .ok_or_else(|| E::custom(format!("u128 JSON number out of range: {v}")))
+            }
+
+            fn visit_f64<E: serde::de::Error>(self, v: f64) -> std::result::Result<Self::Value, E> {
+                serde_json::Number::from_f64(v)
+                    .map(|n| StrictJsonValue(serde_json::Value::Number(n)))
+                    .ok_or_else(|| E::custom(format!("non-finite JSON number: {v}")))
+            }
+
+            fn visit_str<E: serde::de::Error>(self, v: &str) -> std::result::Result<Self::Value, E> {
+                Ok(StrictJsonValue(serde_json::Value::String(v.to_owned())))
+            }
+
+            fn visit_string<E: serde::de::Error>(self, v: String) -> std::result::Result<Self::Value, E> {
+                Ok(StrictJsonValue(serde_json::Value::String(v)))
+            }
+
+            fn visit_none<E: serde::de::Error>(self) -> std::result::Result<Self::Value, E> {
+                Ok(StrictJsonValue(serde_json::Value::Null))
+            }
+
+            fn visit_unit<E: serde::de::Error>(self) -> std::result::Result<Self::Value, E> {
+                Ok(StrictJsonValue(serde_json::Value::Null))
+            }
+
+            fn visit_some<D: serde::Deserializer<'de>>(
+                self,
+                deserializer: D,
+            ) -> std::result::Result<Self::Value, D::Error> {
+                StrictJsonValue::deserialize(deserializer)
+            }
+
+            fn visit_seq<A: serde::de::SeqAccess<'de>>(
+                self,
+                mut seq: A,
+            ) -> std::result::Result<Self::Value, A::Error> {
+                let mut vec = Vec::with_capacity(seq.size_hint().unwrap_or(0));
+                while let Some(StrictJsonValue(elem)) = seq.next_element()? {
+                    vec.push(elem);
+                }
+                Ok(StrictJsonValue(serde_json::Value::Array(vec)))
+            }
+
+            fn visit_map<A: serde::de::MapAccess<'de>>(
+                self,
+                mut map: A,
+            ) -> std::result::Result<Self::Value, A::Error> {
+                let Some(first_key) = map.next_key::<crate::response::ProvenanceKey>()? else {
+                    return Ok(StrictJsonValue(serde_json::Value::Object(serde_json::Map::new())));
+                };
+                if crate::response::is_serde_json_number_map_access::<A>() {
+                    let raw = map.next_value::<String>()?;
+                    if map.next_key::<serde::de::IgnoredAny>()?.is_some() {
+                        return Err(serde::de::Error::custom(
+                            "malformed arbitrary-precision JSON number",
+                        ));
+                    }
+                    let number = raw.parse::<serde_json::Number>().map_err(|_| {
+                        serde::de::Error::custom("malformed arbitrary-precision JSON number")
+                    })?;
+                    return Ok(StrictJsonValue(serde_json::Value::Number(number)));
+                }
+                if crate::response::is_serde_content_map_access::<A>()
+                    && crate::response::serde_json_arbitrary_precision_enabled()
+                {
+                    if first_key.is_ossify_stamped_number {
+                        let raw = map.next_value::<String>()?;
+                        if map.next_key::<serde::de::IgnoredAny>()?.is_some() {
+                            return Err(serde::de::Error::custom(
+                                "malformed arbitrary-precision JSON number",
+                            ));
+                        }
+                        let number = raw.parse::<serde_json::Number>().map_err(|_| {
+                            serde::de::Error::custom("malformed arbitrary-precision JSON number")
+                        })?;
+                        return Ok(StrictJsonValue(serde_json::Value::Number(number)));
+                    }
+                    if !first_key.is_ossify_stamped_literal
+                        && first_key.key == "$serde_json::private::Number"
+                    {
+                        let StrictJsonValue(first_val) = map.next_value()?;
+                        if let serde_json::Value::String(ref raw) = first_val
+                            && crate::response::is_arbitrary_precision_number_token(raw)
+                        {
+                            if let Some((second_key, StrictJsonValue(second_val))) =
+                                map.next_entry::<String, StrictJsonValue>()?
+                            {
+                                if second_key == first_key.key {
+                                    return Err(serde::de::Error::custom(format!(
+                                        "duplicate field `{second_key}`"
+                                    )));
+                                }
+                                let mut entries = serde_json::Map::new();
+                                entries.insert(first_key.key, first_val);
+                                entries.insert(second_key, second_val);
+                                while let Some((key, StrictJsonValue(val))) =
+                                    map.next_entry::<String, StrictJsonValue>()?
+                                {
+                                    if entries.insert(key.clone(), val).is_some() {
+                                        return Err(serde::de::Error::custom(format!(
+                                            "duplicate field `{key}`"
+                                        )));
+                                    }
+                                }
+                                return Ok(StrictJsonValue(serde_json::Value::Object(entries)));
+                            }
+                            return Err(serde::de::Error::custom(
+                                "ambiguous buffered serde_json/arbitrary_precision number inside untagged deserialization; decode directly or through JsonResponseProcessor",
+                            ));
+                        }
+                        let mut entries = serde_json::Map::new();
+                        entries.insert(first_key.key, first_val);
+                        while let Some((key, StrictJsonValue(val))) =
+                            map.next_entry::<String, StrictJsonValue>()?
+                        {
+                            if entries.insert(key.clone(), val).is_some() {
+                                return Err(serde::de::Error::custom(format!(
+                                    "duplicate field `{key}`"
+                                )));
+                            }
+                        }
+                        return Ok(StrictJsonValue(serde_json::Value::Object(entries)));
+                    }
+                }
+                let mut entries = serde_json::Map::new();
+                let StrictJsonValue(first_val) = map.next_value()?;
+                entries.insert(first_key.key, first_val);
+                while let Some((key, StrictJsonValue(val))) = map.next_entry::<String, StrictJsonValue>()? {
+                    if entries.insert(key.clone(), val).is_some() {
+                        return Err(serde::de::Error::custom(format!("duplicate field `{key}`")));
+                    }
+                }
+                Ok(StrictJsonValue(serde_json::Value::Object(entries)))
+            }
+        }
+
+        deserializer.deserialize_any(StrictJsonValueVisitor)
+    }
+}
+
+fn decode_iceberg_schema_field_value<E: serde::de::Error>(
+    value: serde_json::Value,
+) -> std::result::Result<IcebergSchemaField, E> {
+    let serde_json::Value::Object(mut entries) = value else {
+        return Err(E::invalid_type(
+            serde::de::Unexpected::Other("non-object Iceberg schema field"),
+            &"an Iceberg schema field JSON object",
+        ));
+    };
+    let id_val = entries.remove("id").ok_or_else(|| E::missing_field("id"))?;
+    let name_val = entries.remove("name").ok_or_else(|| E::missing_field("name"))?;
+    let type_val = entries.remove("type").ok_or_else(|| E::missing_field("type"))?;
+    let id = i32::deserialize(id_val).map_err(E::custom)?;
+    let name = String::deserialize(name_val).map_err(E::custom)?;
+    let field_type = decode_iceberg_field_type_value(type_val)?;
+    let required = match entries.remove("required") {
+        Some(val) => bool::deserialize(val).map_err(E::custom)?,
+        None => false,
+    };
+    Ok(IcebergSchemaField {
+        id,
+        name,
+        field_type,
+        required,
+    })
+}
+
+fn decode_iceberg_field_type_value<E: serde::de::Error>(
+    value: serde_json::Value,
+) -> std::result::Result<IcebergFieldType, E> {
+    match value {
+        serde_json::Value::String(s) => Ok(IcebergFieldType::Primitive(s)),
+        serde_json::Value::Object(entries) => match entries.get("type") {
+            Some(serde_json::Value::String(kind)) if matches!(kind.as_str(), "struct" | "list" | "map") => {
+                decode_iceberg_nested_type_object(entries).map(IcebergFieldType::Nested)
+            },
+            Some(serde_json::Value::String(kind)) if !kind.is_empty() => {
+                Ok(IcebergFieldType::Other(serde_json::Value::Object(entries)))
+            },
+            _ => Err(E::custom(
+                "Iceberg nested field type object must have a non-empty string `type` field",
+            )),
+        },
+        _ => Err(E::custom(
+            "expected Iceberg primitive type string or nested type object",
+        )),
+    }
+}
+
+fn decode_iceberg_nested_type_object<E: serde::de::Error>(
+    mut entries: serde_json::Map<String, serde_json::Value>,
+) -> std::result::Result<IcebergNestedType, E> {
+    let Some(kind_value) = entries.remove("type") else {
+        return Err(E::missing_field("type"));
+    };
+    let serde_json::Value::String(kind) = kind_value else {
+        return Err(E::invalid_type(
+            serde::de::Unexpected::Other("non-string type tag"),
+            &"\"struct\", \"list\", or \"map\"",
+        ));
+    };
+
+    match kind.as_str() {
+        "struct" => {
+            let fields_val = entries.remove("fields").ok_or_else(|| E::missing_field("fields"))?;
+            let serde_json::Value::Array(field_vals) = fields_val else {
+                return Err(E::invalid_type(
+                    serde::de::Unexpected::Other("non-array struct fields"),
+                    &"an array of Iceberg schema fields",
+                ));
+            };
+            let fields = field_vals
+                .into_iter()
+                .map(decode_iceberg_schema_field_value)
+                .collect::<std::result::Result<Vec<_>, _>>()?;
+            Ok(IcebergNestedType::Struct { fields })
+        },
+        "list" => {
+            let element_id_val = entries
+                .remove("element-id")
+                .ok_or_else(|| E::missing_field("element-id"))?;
+            let element_val = entries
+                .remove("element")
+                .ok_or_else(|| E::missing_field("element"))?;
+            let element_id = i32::deserialize(element_id_val).map_err(E::custom)?;
+            let element = Box::new(decode_iceberg_field_type_value(element_val)?);
+            let element_required = match entries.remove("element-required") {
+                Some(val) => bool::deserialize(val).map_err(E::custom)?,
+                None => false,
+            };
+            Ok(IcebergNestedType::List {
+                element_id,
+                element,
+                element_required,
+            })
+        },
+        "map" => {
+            let key_id_val = entries.remove("key-id").ok_or_else(|| E::missing_field("key-id"))?;
+            let key_val = entries.remove("key").ok_or_else(|| E::missing_field("key"))?;
+            let value_id_val = entries
+                .remove("value-id")
+                .ok_or_else(|| E::missing_field("value-id"))?;
+            let value_val = entries.remove("value").ok_or_else(|| E::missing_field("value"))?;
+            let key_id = i32::deserialize(key_id_val).map_err(E::custom)?;
+            let key = Box::new(decode_iceberg_field_type_value(key_val)?);
+            let value_id = i32::deserialize(value_id_val).map_err(E::custom)?;
+            let value = Box::new(decode_iceberg_field_type_value(value_val)?);
+            let value_required = match entries.remove("value-required") {
+                Some(val) => bool::deserialize(val).map_err(E::custom)?,
+                None => false,
+            };
+            Ok(IcebergNestedType::Map {
+                key_id,
+                key,
+                value_id,
+                value,
+                value_required,
+            })
+        },
+        other => Err(E::unknown_variant(other, &["struct", "list", "map"])),
+    }
+}
+
+impl<'de> Deserialize<'de> for IcebergFieldType {
+    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let StrictJsonValue(value) = StrictJsonValue::deserialize(deserializer)?;
+        decode_iceberg_field_type_value(value)
+    }
 }
 
 impl IcebergFieldType {
@@ -107,7 +421,7 @@ impl IcebergFieldType {
 }
 
 /// A `struct`, `list` or `map` Iceberg type.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum IcebergNestedType {
     /// A struct with named child fields.
@@ -144,9 +458,41 @@ pub enum IcebergNestedType {
     },
 }
 
+impl<'de> Deserialize<'de> for IcebergNestedType {
+    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        struct IcebergNestedTypeVisitor;
+
+        impl<'de> serde::de::Visitor<'de> for IcebergNestedTypeVisitor {
+            type Value = IcebergNestedType;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("an Iceberg nested type JSON object")
+            }
+
+            fn visit_map<A>(self, mut map: A) -> std::result::Result<Self::Value, A::Error>
+            where
+                A: serde::de::MapAccess<'de>,
+            {
+                let mut entries = serde_json::Map::new();
+                while let Some((key, StrictJsonValue(val))) = map.next_entry::<String, StrictJsonValue>()? {
+                    if entries.insert(key.clone(), val).is_some() {
+                        return Err(serde::de::Error::custom(format!("duplicate field `{key}`")));
+                    }
+                }
+                decode_iceberg_nested_type_object(entries)
+            }
+        }
+
+        deserializer.deserialize_map(IcebergNestedTypeVisitor)
+    }
+}
+
 /// One field of an Iceberg schema (`schema.fields[]`).
 #[skip_serializing_none]
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct IcebergSchemaField {
     /// Iceberg field id.
     pub id: i32,
@@ -158,6 +504,61 @@ pub struct IcebergSchemaField {
     /// Whether the column is required. Defaults to `false` on the wire.
     #[serde(default)]
     pub required: bool,
+}
+
+impl<'de> Deserialize<'de> for IcebergSchemaField {
+    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        struct IcebergSchemaFieldVisitor;
+
+        impl<'de> serde::de::Visitor<'de> for IcebergSchemaFieldVisitor {
+            type Value = IcebergSchemaField;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("an Iceberg schema field JSON object")
+            }
+
+            fn visit_map<A>(self, mut map: A) -> std::result::Result<Self::Value, A::Error>
+            where
+                A: serde::de::MapAccess<'de>,
+            {
+                let mut seen_keys = std::collections::HashSet::new();
+                let mut id: Option<i32> = None;
+                let mut name: Option<String> = None;
+                let mut field_type: Option<IcebergFieldType> = None;
+                let mut required: Option<bool> = None;
+
+                while let Some(key) = map.next_key::<String>()? {
+                    if !seen_keys.insert(key.clone()) {
+                        return Err(serde::de::Error::custom(format!("duplicate field `{key}`")));
+                    }
+                    match key.as_str() {
+                        "id" => {
+                            let StrictJsonValue(val) = map.next_value()?;
+                            id = Some(i32::deserialize(val).map_err(serde::de::Error::custom)?);
+                        },
+                        "name" => name = Some(map.next_value::<String>()?),
+                        "type" => field_type = Some(map.next_value::<IcebergFieldType>()?),
+                        "required" => required = Some(map.next_value::<bool>()?),
+                        _ => {
+                            let _ = map.next_value::<StrictJsonValue>()?;
+                        },
+                    }
+                }
+
+                Ok(IcebergSchemaField {
+                    id: id.ok_or_else(|| serde::de::Error::missing_field("id"))?,
+                    name: name.ok_or_else(|| serde::de::Error::missing_field("name"))?,
+                    field_type: field_type.ok_or_else(|| serde::de::Error::missing_field("type"))?,
+                    required: required.unwrap_or(false),
+                })
+            }
+        }
+
+        deserializer.deserialize_map(IcebergSchemaFieldVisitor)
+    }
 }
 
 impl IcebergSchemaField {
@@ -180,11 +581,25 @@ impl IcebergSchemaField {
 
 /// Iceberg V1 schema object (`metadata.iceberg.schema`).
 #[skip_serializing_none]
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct IcebergSchema {
     /// Schema fields.
-    #[serde(default)]
     pub fields: Vec<IcebergSchemaField>,
+}
+
+impl<'de> Deserialize<'de> for IcebergSchema {
+    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        #[derive(Deserialize)]
+        struct Wire {
+            #[serde(default)]
+            fields: Vec<IcebergSchemaField>,
+        }
+        let wire = Wire::deserialize(crate::response::MapOnlyStructDeserializer(deserializer))?;
+        Ok(Self { fields: wire.fields })
+    }
 }
 
 /// Iceberg V2 schema object (`metadata.iceberg.schemaV2`).
@@ -192,19 +607,49 @@ pub struct IcebergSchema {
 /// This form also carries `schema-id` and `identifier-field-ids` and supports
 /// nested struct/list/map column types.
 #[skip_serializing_none]
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub struct IcebergSchemaV2 {
     /// Always `struct`.
-    #[serde(rename = "type", default = "struct_type")]
+    #[serde(rename = "type")]
     pub schema_type: String,
     /// Schema id.
     pub schema_id: Option<i32>,
     /// Field ids that form the identifier.
     pub identifier_field_ids: Option<Vec<i32>>,
     /// Top-level fields.
-    #[serde(default)]
     pub fields: Vec<IcebergSchemaField>,
+}
+
+impl<'de> Deserialize<'de> for IcebergSchemaV2 {
+    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "kebab-case")]
+        struct Wire {
+            #[serde(rename = "type", default = "struct_type")]
+            schema_type: String,
+            schema_id: Option<i32>,
+            identifier_field_ids: Option<Vec<i32>>,
+            #[serde(default)]
+            fields: Vec<IcebergSchemaField>,
+        }
+        let wire = Wire::deserialize(crate::response::MapOnlyStructDeserializer(deserializer))?;
+        if wire.schema_type != "struct" {
+            return Err(serde::de::Error::custom(format!(
+                "IcebergSchemaV2 type must be \"struct\", got {:?}",
+                wire.schema_type
+            )));
+        }
+        Ok(Self {
+            schema_type: wire.schema_type,
+            schema_id: wire.schema_id,
+            identifier_field_ids: wire.identifier_field_ids,
+            fields: wire.fields,
+        })
+    }
 }
 
 impl IcebergSchemaV2 {
@@ -225,7 +670,7 @@ fn struct_type() -> String {
 
 /// One field of an Iceberg partition spec.
 #[skip_serializing_none]
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct IcebergPartitionField {
     /// Source column id.
@@ -238,20 +683,62 @@ pub struct IcebergPartitionField {
     pub name: String,
 }
 
+impl<'de> Deserialize<'de> for IcebergPartitionField {
+    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Wire {
+            source_id: i32,
+            field_id: Option<i32>,
+            transform: String,
+            name: String,
+        }
+        let wire = Wire::deserialize(crate::response::MapOnlyStructDeserializer(deserializer))?;
+        Ok(Self {
+            source_id: wire.source_id,
+            field_id: wire.field_id,
+            transform: wire.transform,
+            name: wire.name,
+        })
+    }
+}
+
 /// Iceberg partition spec (`metadata.iceberg.partitionSpec`).
 #[skip_serializing_none]
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct IcebergPartitionSpec {
     /// Spec id.
     pub spec_id: Option<i32>,
     /// Partition fields.
-    #[serde(default)]
     pub fields: Vec<IcebergPartitionField>,
 }
 
+impl<'de> Deserialize<'de> for IcebergPartitionSpec {
+    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Wire {
+            spec_id: Option<i32>,
+            #[serde(default)]
+            fields: Vec<IcebergPartitionField>,
+        }
+        let wire = Wire::deserialize(crate::response::MapOnlyStructDeserializer(deserializer))?;
+        Ok(Self {
+            spec_id: wire.spec_id,
+            fields: wire.fields,
+        })
+    }
+}
+
 /// Iceberg sort direction (`asc` or `desc`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum IcebergSortDirection {
     /// Ascending.
@@ -263,8 +750,13 @@ pub enum IcebergSortDirection {
     Other(String),
 }
 
+crate::impl_string_enum_deserialize!(IcebergSortDirection {
+    "asc" => Asc,
+    "desc" => Desc,
+} other => Other);
+
 /// Iceberg null ordering (`nulls-first` or `nulls-last`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum IcebergNullOrder {
     /// Null values precede non-null values.
@@ -276,9 +768,14 @@ pub enum IcebergNullOrder {
     Other(String),
 }
 
+crate::impl_string_enum_deserialize!(IcebergNullOrder {
+    "nulls-first" => NullsFirst,
+    "nulls-last" => NullsLast,
+} other => Other);
+
 /// One field of an Iceberg write order.
 #[skip_serializing_none]
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct IcebergSortField {
     /// Source column id.
@@ -291,21 +788,63 @@ pub struct IcebergSortField {
     pub null_order: IcebergNullOrder,
 }
 
+impl<'de> Deserialize<'de> for IcebergSortField {
+    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Wire {
+            source_id: i32,
+            transform: String,
+            direction: IcebergSortDirection,
+            null_order: IcebergNullOrder,
+        }
+        let wire = Wire::deserialize(crate::response::MapOnlyStructDeserializer(deserializer))?;
+        Ok(Self {
+            source_id: wire.source_id,
+            transform: wire.transform,
+            direction: wire.direction,
+            null_order: wire.null_order,
+        })
+    }
+}
+
 /// Iceberg write order (`metadata.iceberg.writeOrder`).
 #[skip_serializing_none]
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct IcebergWriteOrder {
     /// Order id.
     pub order_id: Option<i32>,
     /// Sort fields.
-    #[serde(default)]
     pub fields: Vec<IcebergSortField>,
+}
+
+impl<'de> Deserialize<'de> for IcebergWriteOrder {
+    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Wire {
+            order_id: Option<i32>,
+            #[serde(default)]
+            fields: Vec<IcebergSortField>,
+        }
+        let wire = Wire::deserialize(crate::response::MapOnlyStructDeserializer(deserializer))?;
+        Ok(Self {
+            order_id: wire.order_id,
+            fields: wire.fields,
+        })
+    }
 }
 
 /// Iceberg table metadata supplied to `CreateTable`.
 #[skip_serializing_none]
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct IcebergMetadata {
     /// V1 schema definition.
@@ -320,18 +859,61 @@ pub struct IcebergMetadata {
     pub properties: Option<BTreeMap<String, String>>,
 }
 
+impl<'de> Deserialize<'de> for IcebergMetadata {
+    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Wire {
+            schema: Option<IcebergSchema>,
+            schema_v2: Option<IcebergSchemaV2>,
+            partition_spec: Option<IcebergPartitionSpec>,
+            write_order: Option<IcebergWriteOrder>,
+            #[serde(
+                default,
+                deserialize_with = "crate::response::deserialize_strict_json_map_option"
+            )]
+            properties: Option<BTreeMap<String, String>>,
+        }
+        let wire = Wire::deserialize(crate::response::MapOnlyStructDeserializer(deserializer))?;
+        Ok(Self {
+            schema: wire.schema,
+            schema_v2: wire.schema_v2,
+            partition_spec: wire.partition_spec,
+            write_order: wire.write_order,
+            properties: wire.properties,
+        })
+    }
+}
+
 /// Table metadata supplied to `CreateTable`.
 #[skip_serializing_none]
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct TableMetadata {
     /// Iceberg metadata. OSS Tables currently creates Iceberg tables only.
     pub iceberg: Option<IcebergMetadata>,
 }
 
+impl<'de> Deserialize<'de> for TableMetadata {
+    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        #[derive(Deserialize)]
+        struct Wire {
+            iceberg: Option<IcebergMetadata>,
+        }
+        let wire = Wire::deserialize(crate::response::MapOnlyStructDeserializer(deserializer))?;
+        Ok(Self { iceberg: wire.iceberg })
+    }
+}
+
 /// Request body of `CreateTable`
 /// (`PUT /tables/{tableBucketARN}/{namespace}`).
 #[skip_serializing_none]
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CreateTableParams {
     /// Table name. 1-255 characters of lowercase letters, digits and
@@ -345,6 +927,29 @@ pub struct CreateTableParams {
     pub encryption_configuration: Option<EncryptionConfiguration>,
     /// Optional Iceberg schema, partition spec, write order and properties.
     pub metadata: Option<TableMetadata>,
+}
+
+impl<'de> Deserialize<'de> for CreateTableParams {
+    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Wire {
+            name: String,
+            format: TableFormat,
+            encryption_configuration: Option<EncryptionConfiguration>,
+            metadata: Option<TableMetadata>,
+        }
+        let wire = Wire::deserialize(crate::response::MapOnlyStructDeserializer(deserializer))?;
+        Ok(Self {
+            name: wire.name,
+            format: wire.format,
+            encryption_configuration: wire.encryption_configuration,
+            metadata: wire.metadata,
+        })
+    }
 }
 
 impl CreateTableParams {
@@ -371,15 +976,17 @@ impl CreateTableParams {
     }
 }
 
-/// Response body of `CreateTable`.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CreateTableResult {
-    /// ARN of the created table.
-    #[serde(rename = "tableARN")]
-    pub table_arn: String,
-    /// Version token used for optimistic concurrency control.
-    pub version_token: String,
+crate::map_only_json_struct! {
+    /// Response body of `CreateTable`.
+    #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+    #[serde(rename_all = "camelCase")]
+    pub struct CreateTableResult {
+        /// ARN of the created table.
+        #[serde(rename = "tableARN")]
+        pub table_arn: String,
+        /// Version token used for optimistic concurrency control.
+        pub version_token: String,
+    }
 }
 
 /// Table selector for `GetTable`.
@@ -464,44 +1071,46 @@ struct GetTableQuery<'a> {
     table_arn: Option<&'a str>,
 }
 
-/// Response body of `GetTable`.
-#[skip_serializing_none]
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct GetTableResult {
-    /// Table name.
-    pub name: String,
-    /// Namespace path. OSS Tables currently returns one element.
-    #[serde(default)]
-    pub namespace: Vec<String>,
-    /// Table ARN.
-    #[serde(rename = "tableARN")]
-    pub table_arn: String,
-    /// Table format.
-    pub format: TableFormat,
-    /// Version token used for optimistic concurrency control.
-    pub version_token: String,
-    /// Current Iceberg metadata JSON location.
-    pub metadata_location: Option<String>,
-    /// Table warehouse location.
-    pub warehouse_location: Option<String>,
-    /// Table type, for example `customer`.
-    #[serde(rename = "type")]
-    pub table_type: String,
-    /// Creation time in ISO 8601 format.
-    pub created_at: Option<String>,
-    /// Creator account id.
-    pub created_by: Option<String>,
-    /// Last modification time in ISO 8601 format.
-    pub modified_at: Option<String>,
-    /// Account id of the last modifier.
-    pub modified_by: Option<String>,
-    /// Owner account id.
-    pub owner_account_id: Option<String>,
-    /// Table Bucket id.
-    pub table_bucket_id: Option<String>,
-    /// Namespace id.
-    pub namespace_id: Option<String>,
+crate::map_only_json_struct! {
+    /// Response body of `GetTable`.
+    #[skip_serializing_none]
+    #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+    #[serde(rename_all = "camelCase")]
+    pub struct GetTableResult {
+        /// Table name.
+        pub name: String,
+        /// Namespace path. OSS Tables currently returns one element.
+        #[serde(default)]
+        pub namespace: Vec<String>,
+        /// Table ARN.
+        #[serde(rename = "tableARN")]
+        pub table_arn: String,
+        /// Table format.
+        pub format: TableFormat,
+        /// Version token used for optimistic concurrency control.
+        pub version_token: String,
+        /// Current Iceberg metadata JSON location.
+        pub metadata_location: Option<String>,
+        /// Table warehouse location.
+        pub warehouse_location: Option<String>,
+        /// Table type, for example `customer`.
+        #[serde(rename = "type")]
+        pub table_type: String,
+        /// Creation time in ISO 8601 format.
+        pub created_at: Option<String>,
+        /// Creator account id.
+        pub created_by: Option<String>,
+        /// Last modification time in ISO 8601 format.
+        pub modified_at: Option<String>,
+        /// Account id of the last modifier.
+        pub modified_by: Option<String>,
+        /// Owner account id.
+        pub owner_account_id: Option<String>,
+        /// Table Bucket id.
+        pub table_bucket_id: Option<String>,
+        /// Namespace id.
+        pub namespace_id: Option<String>,
+    }
 }
 
 /// Query parameters of `ListTables`
@@ -552,38 +1161,42 @@ impl ListTablesParams {
     }
 }
 
-/// Summary element returned by `ListTables`.
-#[skip_serializing_none]
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct TableSummary {
-    /// Table name.
-    pub name: String,
-    /// Namespace path.
-    #[serde(default)]
-    pub namespace: Vec<String>,
-    /// Table ARN.
-    #[serde(rename = "tableARN")]
-    pub table_arn: String,
-    /// Table type, for example `customer`.
-    #[serde(rename = "type")]
-    pub table_type: String,
-    /// Creation time in ISO 8601 format.
-    pub created_at: Option<String>,
-    /// Last modification time in ISO 8601 format.
-    pub modified_at: Option<String>,
+crate::map_only_json_struct! {
+    /// Summary element returned by `ListTables`.
+    #[skip_serializing_none]
+    #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+    #[serde(rename_all = "camelCase")]
+    pub struct TableSummary {
+        /// Table name.
+        pub name: String,
+        /// Namespace path.
+        #[serde(default)]
+        pub namespace: Vec<String>,
+        /// Table ARN.
+        #[serde(rename = "tableARN")]
+        pub table_arn: String,
+        /// Table type, for example `customer`.
+        #[serde(rename = "type")]
+        pub table_type: String,
+        /// Creation time in ISO 8601 format.
+        pub created_at: Option<String>,
+        /// Last modification time in ISO 8601 format.
+        pub modified_at: Option<String>,
+    }
 }
 
-/// Response body of `ListTables`.
-#[skip_serializing_none]
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ListTablesResult {
-    /// Tables in the current page.
-    #[serde(default)]
-    pub tables: Vec<TableSummary>,
-    /// Token for the next page; absent when the listing is complete.
-    pub continuation_token: Option<String>,
+crate::map_only_json_struct! {
+    /// Response body of `ListTables`.
+    #[skip_serializing_none]
+    #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+    #[serde(rename_all = "camelCase")]
+    pub struct ListTablesResult {
+        /// Tables in the current page.
+        #[serde(deserialize_with = "crate::response::deserialize_null_default")]
+        pub tables: Vec<TableSummary>,
+        /// Token for the next page; absent when the listing is complete.
+        pub continuation_token: Option<String>,
+    }
 }
 
 #[derive(Serialize)]
@@ -593,19 +1206,21 @@ struct VersionTokenQuery<'a> {
     version_token: Option<&'a str>,
 }
 
-/// Request body of `RenameTable`.
-#[skip_serializing_none]
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct RenameTableParams {
-    /// New namespace. At least one of `new_name` and `new_namespace_name`
-    /// must be supplied.
-    pub new_namespace_name: Option<String>,
-    /// New table name. At least one of `new_name` and `new_namespace_name`
-    /// must be supplied.
-    pub new_name: Option<String>,
-    /// Version token for optimistic concurrency control.
-    pub version_token: Option<String>,
+crate::map_only_json_struct! {
+    /// Request body of `RenameTable`.
+    #[skip_serializing_none]
+    #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+    #[serde(rename_all = "camelCase")]
+    pub struct RenameTableParams {
+        /// New namespace. At least one of `new_name` and `new_namespace_name`
+        /// must be supplied.
+        pub new_namespace_name: Option<String>,
+        /// New table name. At least one of `new_name` and `new_namespace_name`
+        /// must be supplied.
+        pub new_name: Option<String>,
+        /// Version token for optimistic concurrency control.
+        pub version_token: Option<String>,
+    }
 }
 
 impl RenameTableParams {
@@ -633,12 +1248,14 @@ impl RenameTableParams {
     }
 }
 
-/// Response body of `GetTableEncryption`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct GetTableEncryptionResult {
-    /// Encryption inherited from the Table Bucket.
-    pub encryption_configuration: EncryptionConfiguration,
+crate::map_only_json_struct! {
+    /// Response body of `GetTableEncryption`.
+    #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+    #[serde(rename_all = "camelCase")]
+    pub struct GetTableEncryptionResult {
+        /// Encryption inherited from the Table Bucket.
+        pub encryption_configuration: EncryptionConfiguration,
+    }
 }
 
 #[derive(Serialize)]
@@ -647,20 +1264,22 @@ struct ResourcePolicyBody<'a> {
     resource_policy: &'a str,
 }
 
-/// Response body of `GetTablePolicy`.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct GetTablePolicyResult {
-    /// IAM-policy JSON document.
-    pub resource_policy: String,
+crate::map_only_json_struct! {
+    /// Response body of `GetTablePolicy`.
+    #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+    #[serde(rename_all = "camelCase")]
+    pub struct GetTablePolicyResult {
+        /// IAM-policy JSON document.
+        pub resource_policy: String,
+    }
 }
 
 /// Table-level logging override returned by `GetTableLogging`.
 ///
 /// `disabled` explicitly disables access logging for the table.
-/// `not_configured` means the table follows the Table Bucket logging
+/// `notConfigured` means the table follows the Table Bucket logging
 /// configuration; it does not mean that logging is enabled.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum TableLoggingStatus {
     /// Access logging is explicitly disabled for this table.
@@ -671,6 +1290,11 @@ pub enum TableLoggingStatus {
     #[serde(untagged)]
     Other(String),
 }
+
+crate::impl_string_enum_deserialize!(TableLoggingStatus {
+    "disabled" => Disabled,
+    "notConfigured" => NotConfigured,
+} other => Other);
 
 /// Request body of `PutTableLogging`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -688,11 +1312,13 @@ impl PutTableLoggingParams {
     }
 }
 
-/// Response body of `GetTableLogging`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct GetTableLoggingResult {
-    /// Table-level logging override.
-    pub status: TableLoggingStatus,
+crate::map_only_json_struct! {
+    /// Response body of `GetTableLogging`.
+    #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+    pub struct GetTableLoggingResult {
+        /// Table-level logging override.
+        pub status: TableLoggingStatus,
+    }
 }
 
 /// Operations on OSS Tables tables.
@@ -875,7 +1501,20 @@ impl TableOperations for Client {
         namespace: &str,
         params: CreateTableParams,
     ) -> Result<CreateTableResult> {
-        super::send::<BodyResponseProcessor<CreateTableResult>, (), _>(
+        if let Some(schema_v2) = params
+            .metadata
+            .as_ref()
+            .and_then(|meta| meta.iceberg.as_ref())
+            .and_then(|iceberg| iceberg.schema_v2.as_ref())
+        {
+            if schema_v2.schema_type != "struct" {
+                return Err(Error::InvalidArgument(format!(
+                    "IcebergSchemaV2 type must be \"struct\", got {:?}",
+                    schema_v2.schema_type
+                )));
+            }
+        }
+        super::send::<JsonResponseProcessor<CreateTableResult>, (), _>(
             self,
             Method::PUT,
             Some(table_bucket_arn),
@@ -893,11 +1532,18 @@ impl TableOperations for Client {
                 table_bucket_arn,
                 namespace,
                 name,
-            } => GetTableQuery {
-                table_bucket_arn: Some(table_bucket_arn.as_str()),
-                namespace: Some(namespace.as_str()),
-                name: Some(name.as_str()),
-                table_arn: None,
+            } => {
+                if namespace.is_empty() || name.is_empty() {
+                    return Err(Error::InvalidArgument(
+                        "namespace and table name must not be empty".into(),
+                    ));
+                }
+                GetTableQuery {
+                    table_bucket_arn: Some(table_bucket_arn.as_str()),
+                    namespace: Some(namespace.as_str()),
+                    name: Some(name.as_str()),
+                    table_arn: None,
+                }
             },
             GetTableParams::ByArn { table_arn } => GetTableQuery {
                 table_bucket_arn: None,
@@ -906,7 +1552,7 @@ impl TableOperations for Client {
                 table_arn: Some(table_arn.as_str()),
             },
         };
-        super::send::<BodyResponseProcessor<GetTableResult>, _, ()>(
+        super::send::<JsonResponseProcessor<GetTableResult>, _, ()>(
             self,
             Method::GET,
             Some(table_bucket_arn),
@@ -923,7 +1569,12 @@ impl TableOperations for Client {
         params: Option<ListTablesParams>,
     ) -> Result<ListTablesResult> {
         let params = params.unwrap_or_default();
-        super::send::<BodyResponseProcessor<ListTablesResult>, _, ()>(
+        if params.namespace.as_deref() == Some("") {
+            return Err(Error::InvalidArgument(
+                "namespace must not be empty; omit it to list tables across all namespaces".into(),
+            ));
+        }
+        super::send::<JsonResponseProcessor<ListTablesResult>, _, ()>(
             self,
             Method::GET,
             Some(table_bucket_arn),
@@ -941,6 +1592,11 @@ impl TableOperations for Client {
         name: &str,
         version_token: Option<&str>,
     ) -> Result<()> {
+        if version_token == Some("") {
+            return Err(Error::InvalidArgument(
+                "version_token must not be empty; pass None for an unconditional delete".into(),
+            ));
+        }
         let query = VersionTokenQuery { version_token };
         super::send::<EmptyResponseProcessor, _, ()>(
             self,
@@ -977,7 +1633,7 @@ impl TableOperations for Client {
         namespace: &str,
         name: &str,
     ) -> Result<GetTableEncryptionResult> {
-        super::send::<BodyResponseProcessor<GetTableEncryptionResult>, (), ()>(
+        super::send::<JsonResponseProcessor<GetTableEncryptionResult>, (), ()>(
             self,
             Method::GET,
             Some(table_bucket_arn),
@@ -1016,7 +1672,7 @@ impl TableOperations for Client {
         namespace: &str,
         name: &str,
     ) -> Result<GetTablePolicyResult> {
-        super::send::<BodyResponseProcessor<GetTablePolicyResult>, (), ()>(
+        super::send::<JsonResponseProcessor<GetTablePolicyResult>, (), ()>(
             self,
             Method::GET,
             Some(table_bucket_arn),
@@ -1063,7 +1719,7 @@ impl TableOperations for Client {
         namespace: &str,
         name: &str,
     ) -> Result<GetTableLoggingResult> {
-        super::send::<BodyResponseProcessor<GetTableLoggingResult>, (), ()>(
+        super::send::<JsonResponseProcessor<GetTableLoggingResult>, (), ()>(
             self,
             Method::GET,
             Some(table_bucket_arn),

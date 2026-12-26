@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::body::NoneBody;
 use crate::error::Result;
-use crate::response::BodyResponseProcessor;
+use crate::response::JsonResponseProcessor;
 use crate::ser::OnlyKeyField;
 use crate::{Client, OperationScope, Ops, Prepared, Request};
 
@@ -19,28 +19,46 @@ pub struct GetVectorBucketParams {
     bucket_info: OnlyKeyField,
 }
 
-/// Vector bucket metadata (uses PascalCase keys for compatibility with the
-/// legacy OSS XML schema, even though the transport format here is JSON).
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(rename_all = "PascalCase")]
-pub struct VectorBucketInfo {
-    /// The bucket's ARN, formatted as
-    /// `acs:ossvector:<region>:<uid>:<bucket-name>`.
-    pub name: String,
-    pub creation_date: Option<String>,
-    pub extranet_endpoint: Option<String>,
-    pub intranet_endpoint: Option<String>,
-    pub location: Option<String>,
-    pub region: Option<String>,
-    /// Resource group the bucket belongs to, when returned by the service.
-    pub resource_group_id: Option<String>,
+crate::map_only_json_struct! {
+    /// Vector bucket metadata (uses PascalCase keys for compatibility with the
+    /// legacy OSS XML schema, even though the transport format here is JSON).
+    #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+    #[serde(rename_all = "PascalCase")]
+    pub struct VectorBucketInfo {
+        /// The bucket's ARN, formatted as
+        /// `acs:ossvector:<region>:<uid>:<bucket-name>`.
+        pub name: String,
+        pub creation_date: Option<String>,
+        pub extranet_endpoint: Option<String>,
+        pub intranet_endpoint: Option<String>,
+        pub location: Option<String>,
+        pub region: Option<String>,
+        /// Resource group the bucket belongs to, when returned by the service.
+        pub resource_group_id: Option<String>,
+    }
 }
 
 /// Root object of the `GetVectorBucket` response.
-#[derive(Debug, Clone, Default, Deserialize)]
-#[serde(rename_all = "PascalCase")]
+#[derive(Debug, Clone, Default)]
 pub struct GetVectorBucketResult {
     pub bucket_info: VectorBucketInfo,
+}
+
+impl<'de> Deserialize<'de> for GetVectorBucketResult {
+    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "PascalCase")]
+        struct Wire {
+            bucket_info: VectorBucketInfo,
+        }
+        let wire = Wire::deserialize(crate::response::MapOnlyStructDeserializer(deserializer))?;
+        Ok(Self {
+            bucket_info: wire.bucket_info,
+        })
+    }
 }
 
 pub struct GetVectorBucket;
@@ -48,7 +66,7 @@ pub struct GetVectorBucket;
 impl Ops for GetVectorBucket {
     const SCOPE: OperationScope = OperationScope::VectorBucket;
 
-    type Response = BodyResponseProcessor<GetVectorBucketResult>;
+    type Response = JsonResponseProcessor<GetVectorBucketResult>;
     type Body = NoneBody;
     type Query = GetVectorBucketParams;
 

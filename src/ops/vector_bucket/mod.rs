@@ -15,7 +15,9 @@
 //!
 //! Use a regional endpoint such as `https://cn-hangzhou.oss-vectors.aliyuncs.com`.
 //! For bucket calls, also set `ClientBuilder::bucket` and `ClientBuilder::account_id`.
-//! If the endpoint is already bucket-scoped, select `UrlStyle::CName` to avoid adding the prefix twice.
+//! If the endpoint is already bucket-scoped, select `UrlStyle::CName` to avoid adding the prefix twice;
+//! a bucket-scoped `UrlStyle::CName` client is only for bucket/index/vector operations—use a regional
+//! endpoint client for account-level [`ListVectorBuckets`].
 //!
 //! Official category index:
 //! <https://help.aliyun.com/zh/oss/developer-reference/apis-for-operations-on-vector-buckets/>

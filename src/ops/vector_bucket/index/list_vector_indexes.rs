@@ -11,7 +11,7 @@ use serde_with::skip_serializing_none;
 use crate::body::JSONBody;
 use crate::error::Result;
 use crate::ops::common::VectorIndexInfo;
-use crate::response::BodyResponseProcessor;
+use crate::response::JsonResponseProcessor;
 use crate::ser::OnlyKeyField;
 use crate::{Client, OperationScope, Ops, Prepared, Request};
 
@@ -55,13 +55,31 @@ impl ListVectorIndexesRequest {
     }
 }
 
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Default)]
 pub struct ListVectorIndexesResult {
-    #[serde(default)]
     pub indexes: Vec<VectorIndexInfo>,
     /// Pagination token for the next page. Absent/empty when no more pages.
-    #[serde(rename = "nextToken")]
     pub next_token: Option<String>,
+}
+
+impl<'de> Deserialize<'de> for ListVectorIndexesResult {
+    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        #[derive(Deserialize)]
+        struct Wire {
+            #[serde(deserialize_with = "crate::response::deserialize_null_default")]
+            indexes: Vec<VectorIndexInfo>,
+            #[serde(rename = "nextToken")]
+            next_token: Option<String>,
+        }
+        let wire = Wire::deserialize(crate::response::MapOnlyStructDeserializer(deserializer))?;
+        Ok(Self {
+            indexes: wire.indexes,
+            next_token: wire.next_token,
+        })
+    }
 }
 
 pub struct ListVectorIndexes {
@@ -71,7 +89,7 @@ pub struct ListVectorIndexes {
 impl Ops for ListVectorIndexes {
     const SCOPE: OperationScope = OperationScope::VectorBucket;
 
-    type Response = BodyResponseProcessor<ListVectorIndexesResult>;
+    type Response = JsonResponseProcessor<ListVectorIndexesResult>;
     type Body = JSONBody<ListVectorIndexesRequest>;
     type Query = ListVectorIndexesParams;
 

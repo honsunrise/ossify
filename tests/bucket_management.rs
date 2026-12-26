@@ -53,7 +53,7 @@ struct CapturedRequest {
 }
 
 async fn capture_request(listener: TcpListener, response: &[u8]) -> Result<CapturedRequest> {
-    let (stream, _) = listener.accept().await?;
+    let (stream, _) = tokio::time::timeout(std::time::Duration::from_secs(10), listener.accept()).await??;
     let mut reader = BufReader::new(stream);
 
     let mut request_line = String::new();
@@ -506,5 +506,110 @@ async fn update_job_priority_and_status_use_post_queries() -> Result<()> {
         "POST /?batchJobId=job-1&batchJobStatus&requestedJobStatus=Cancelled&statusUpdateReason=User%20requested%20cancellation HTTP/1.1"
     );
     assert_eq!(result.status, "Cancelling");
+    Ok(())
+}
+
+#[tokio::test]
+async fn put_bucket_overwrite_config_escapes_carriage_return_and_hashes_escaped_xml() -> Result<()> {
+    let config = OverwriteConfiguration::new(vec![OverwriteRule::forbid().id("cr-rule").prefix("a\rb")]);
+
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let address = listener.local_addr()?.to_string();
+    let client = test_client(&format!("http://{address}"), Some("examplebucket"))?;
+
+    let exchange = async {
+        let request = client.put_bucket_overwrite_config(config);
+        let (captured, result) = tokio::join!(capture_request(listener, EMPTY_OK), request);
+        result?;
+        let captured = captured?;
+        Ok::<_, anyhow::Error>(captured)
+    };
+    let captured = tokio::time::timeout(Duration::from_secs(10), exchange).await??;
+
+    let expected_body = "<OverwriteConfiguration><Rule><ID>cr-rule</ID><Action>forbid</Action><Prefix>a&#13;b</Prefix></Rule></OverwriteConfiguration>";
+    assert_eq!(captured.body.as_slice(), expected_body.as_bytes());
+    assert!(!captured.body.contains(&b'\r'));
+    let parsed: OverwriteConfiguration = quick_xml::de::from_reader(captured.body.as_slice())?;
+    assert_eq!(parsed.rules[0].prefix.as_deref(), Some("a\rb"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn get_bucket_overwrite_config_rejects_unexpected_xml_root_on_200() -> Result<()> {
+    let error_body = xml_response("<Error><Code>InternalError</Code><Message>proxy failure</Message></Error>");
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let address = listener.local_addr()?.to_string();
+    let client = test_client(&format!("http://{address}"), Some("examplebucket"))?;
+
+    let exchange = async {
+        let request = client.get_bucket_overwrite_config();
+        let (captured, result) = tokio::join!(capture_request(listener, &error_body), request);
+        let captured = captured?;
+        Ok::<_, anyhow::Error>((captured, result))
+    };
+    let (_captured, result) = tokio::time::timeout(Duration::from_secs(10), exchange).await??;
+    assert!(
+        matches!(result, Err(ossify::Error::Other(_))),
+        "expected mismatched XML root error, got {result:?}"
+    );
+
+    let empty_body = xml_response("<OverwriteConfiguration/>");
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let address = listener.local_addr()?.to_string();
+    let client = test_client(&format!("http://{address}"), Some("examplebucket"))?;
+
+    let exchange = async {
+        let request = client.get_bucket_overwrite_config();
+        let (captured, result) = tokio::join!(capture_request(listener, &empty_body), request);
+        let captured = captured?;
+        let parsed = result?;
+        Ok::<_, anyhow::Error>((captured, parsed))
+    };
+    let (_captured, parsed) = tokio::time::timeout(Duration::from_secs(10), exchange).await??;
+    assert!(parsed.rules.is_empty());
+
+    // Concatenated trailing error document must be rejected instead of decoding as empty rules.
+    let concatenated = xml_response(
+        "<OverwriteConfiguration/><Error><Code>InternalError</Code><Message>boom</Message></Error>",
+    );
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let address = listener.local_addr()?.to_string();
+    let client = test_client(&format!("http://{address}"), Some("examplebucket"))?;
+    let exchange = async {
+        let request = client.get_bucket_overwrite_config();
+        let (captured, result) = tokio::join!(capture_request(listener, &concatenated), request);
+        let captured = captured?;
+        Ok::<_, anyhow::Error>((captured, result))
+    };
+    let (_captured, result) = tokio::time::timeout(Duration::from_secs(10), exchange).await??;
+    assert!(
+        matches!(result, Err(ossify::Error::Other(_))),
+        "expected concatenated XML error, got {result:?}"
+    );
+
+    // Literal U+2028 and U+0085 in XML 1.0 responses (including after DTD PIs) must survive without LF normalization.
+    let unicode_body = xml_response(concat!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>",
+        "<!DOCTYPE OverwriteConfiguration [<?note [?><?quote '?>]>",
+        "<OverwriteConfiguration><Rule>",
+        "<Action>forbid</Action>",
+        "<Prefix>a\u{2028}b</Prefix>",
+        "<Suffix>c\u{0085}d</Suffix>",
+        "</Rule></OverwriteConfiguration>"
+    ));
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let address = listener.local_addr()?.to_string();
+    let client = test_client(&format!("http://{address}"), Some("examplebucket"))?;
+    let exchange = async {
+        let request = client.get_bucket_overwrite_config();
+        let (captured, result) = tokio::join!(capture_request(listener, &unicode_body), request);
+        let captured = captured?;
+        let parsed = result?;
+        Ok::<_, anyhow::Error>((captured, parsed))
+    };
+    let (_captured, parsed) = tokio::time::timeout(Duration::from_secs(10), exchange).await??;
+    assert_eq!(parsed.rules.len(), 1);
+    assert_eq!(parsed.rules[0].prefix.as_deref(), Some("a\u{2028}b"));
+    assert_eq!(parsed.rules[0].suffix.as_deref(), Some("c\u{0085}d"));
     Ok(())
 }

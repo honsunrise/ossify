@@ -326,4 +326,163 @@ async fn existing_vector_contracts_wire_and_decode() -> Result<()> {
 #[test]
 fn fusion_mode_serializes_as_fusion() {
     assert_eq!(serde_json::to_string(&FusionIndexMode::Fusion).unwrap(), r#""fusion""#);
+    assert!(serde_json::from_str::<FusionNormalizer>(r#"{"minMax":null}"#).is_err());
+    assert!(serde_json::from_str::<FusionSortOrder>(r#"{"desc":null}"#).is_err());
+    assert!(
+        serde_json::from_str::<QueryVectorsFusionRequest>(
+            r#"{"indexName":"products","sort":[{"price":{"order":{"desc":null}}}]}"#,
+        )
+        .is_err()
+    );
+    assert_eq!(
+        serde_json::from_str::<FusionNormalizer>(r#""minMax""#).unwrap(),
+        FusionNormalizer::MinMax
+    );
+    assert_eq!(
+        serde_json::from_str::<FusionSortOrder>(r#""desc""#).unwrap(),
+        FusionSortOrder::Desc
+    );
+
+    // FusionKnnQueries and FusionRetriever accept objects/arrays of objects and reject positional arrays.
+    for invalid_fusion in [
+        r#"{"indexName":"idx","knn":["embedding",[0.25],null,null,null,null]}"#,
+        r#"{"indexName":"idx","knn":[["embedding",[0.25],null,null,null,null]]}"#,
+        r#"{"indexName":"idx","retriever":{"knn":["embedding",[0.25],null,null,null,null]}}"#,
+        r#"{"indexName":"idx","retriever":{"rrf":{"retrievers":[{"retriever":{"knn":["embedding",[0.25],null,null,null,null]}}]}}}"#,
+        r#"{"indexName":"idx","retriever":{"weight":[100,[]]}}"#,
+    ] {
+        assert!(
+            serde_json::from_str::<QueryVectorsFusionRequest>(invalid_fusion).is_err(),
+            "QueryVectorsFusionRequest should reject {invalid_fusion}"
+        );
+    }
+    assert!(
+        serde_json::from_str::<ossify::ops::vector_bucket::FusionKnnQuery>(
+            r#"["embedding",[0.25],null,null,null,null]"#,
+        )
+        .is_err()
+    );
+    assert!(
+        serde_json::from_str::<ossify::ops::vector_bucket::FusionRetriever>(
+            r#"{"knn":["embedding",[0.25],null,null,null,null]}"#,
+        )
+        .is_err()
+    );
+    let single: QueryVectorsFusionRequest = serde_json::from_str(
+        r#"{"indexName":"idx","knn":{"field":"embedding","queryVector":[0.25]}}"#,
+    )
+    .unwrap();
+    assert!(matches!(single.knn, Some(ossify::ops::vector_bucket::FusionKnnQueries::One(_))));
+    let multi: QueryVectorsFusionRequest = serde_json::from_str(
+        r#"{"indexName":"idx","knn":[{"field":"embedding","queryVector":[0.25]}]}"#,
+    )
+    .unwrap();
+    assert!(matches!(multi.knn, Some(ossify::ops::vector_bucket::FusionKnnQueries::Many(_))));
+}
+
+#[tokio::test]
+async fn query_vectors_fusion_rejects_200_error_envelopes_and_xml() -> Result<()> {
+    let make_req = || {
+        QueryVectorsFusionRequest::new("docindex")
+            .knn(FusionKnnQuery::new("embedding", vec![0.1, 0.2]).top_k(2))
+            .limit(2)
+    };
+
+    let (addr, server) = start_server(json_response(
+        r#"{"Code":"InternalError","Message":"upstream failure"}"#,
+    ))
+    .await?;
+    let client = test_client(addr)?;
+    let err = client.query_vectors_fusion(make_req()).await.unwrap_err();
+    let _ = server.await??;
+    assert!(matches!(err, ossify::Error::Other(_)), "unexpected error: {err:?}");
+
+    let xml_200 = "HTTP/1.1 200 OK\r\nContent-Type: application/xml\r\nContent-Length: 67\r\nConnection: close\r\n\r\n<Error><Code>InternalError</Code><Message>upstream</Message></Error>";
+    let (addr, server) = start_server(xml_200.to_string()).await?;
+    let client = test_client(addr)?;
+    let err = client.query_vectors_fusion(make_req()).await.unwrap_err();
+    let _ = server.await??;
+    assert!(
+        matches!(err, ossify::Error::InvalidContentType(_)),
+        "unexpected error: {err:?}"
+    );
+
+    let (addr, server) = start_server(json_response(r#"{"vectors":[]}"#)).await?;
+    let client = test_client(addr)?;
+    let empty = client.query_vectors_fusion(make_req()).await?;
+    let _ = server.await??;
+    assert!(empty.vectors.is_empty());
+
+    let (addr, server) = start_server(json_response(r#"{"vectors":null}"#)).await?;
+    let client = test_client(addr)?;
+    let null_empty = client.query_vectors_fusion(make_req()).await?;
+    let _ = server.await??;
+    assert!(null_empty.vectors.is_empty());
+
+    let (addr, server) = start_server(json_response(r#"[null,null]"#)).await?;
+    let client = test_client(addr)?;
+    let err = client.query_vectors_fusion(make_req()).await.unwrap_err();
+    let _ = server.await??;
+    assert!(matches!(err, ossify::Error::Other(_)), "unexpected error: {err:?}");
+
+    let (addr, server) = start_server(json_response(
+        r#"{"vectors":[{"key":"doc-1","score":0.95}],"vectors":null}"#,
+    ))
+    .await?;
+    let client = test_client(addr)?;
+    let err = client.query_vectors_fusion(make_req()).await.unwrap_err();
+    let _ = server.await??;
+    assert!(
+        matches!(err, ossify::Error::InvalidJson(_)),
+        "unexpected error: {err:?}"
+    );
+
+    let (addr, server) = start_server(json_response(r#"{"vectors":[["doc-1",0.95,null]]}"#)).await?;
+    let client = test_client(addr)?;
+    let err = client.query_vectors_fusion(make_req()).await.unwrap_err();
+    let _ = server.await??;
+    assert!(
+        matches!(err, ossify::Error::InvalidJson(_)),
+        "unexpected error: {err:?}"
+    );
+
+    let (addr, server) = start_server(json_response(
+        r#"{"Code":"AccessDenied","Message":"denied","Code":null,"vectors":[]}"#,
+    ))
+    .await?;
+    let client = test_client(addr)?;
+    let err = client.query_vectors_fusion(make_req()).await.unwrap_err();
+    let _ = server.await??;
+    assert!(matches!(err, ossify::Error::Other(_)), "unexpected error: {err:?}");
+
+    // Out-of-range JSON numbers that would overflow f32 to infinity must be rejected.
+    for overflow in [
+        r#"{"vectors":[{"key":"doc-1","score":1e40}]}"#,
+        r#"{"vectors":[{"key":"doc-1","score":-1e40}]}"#,
+    ] {
+        assert!(
+            serde_json::from_str::<ossify::ops::vector_bucket::QueryVectorsFusionResult>(overflow).is_err()
+        );
+        let (addr, server) = start_server(json_response(overflow)).await?;
+        let client = test_client(addr)?;
+        let err = client.query_vectors_fusion(make_req()).await.unwrap_err();
+        let _ = server.await??;
+        assert!(
+            matches!(err, ossify::Error::InvalidJson(_)),
+            "overflow={overflow}, err={err:?}"
+        );
+    }
+
+    // Missing and explicit null scores remain accepted.
+    let (addr, server) = start_server(json_response(
+        r#"{"vectors":[{"key":"doc-1"},{"key":"doc-2","score":null}]}"#,
+    ))
+    .await?;
+    let client = test_client(addr)?;
+    let parsed = client.query_vectors_fusion(make_req()).await?;
+    let _ = server.await??;
+    assert_eq!(parsed.vectors.len(), 2);
+    assert_eq!(parsed.vectors[0].score, None);
+    assert_eq!(parsed.vectors[1].score, None);
+    Ok(())
 }

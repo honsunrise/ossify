@@ -13,14 +13,14 @@ use super::types::bodyless_headers;
 use super::{OverwriteConfigParams, OverwriteConfiguration};
 use crate::body::NoneBody;
 use crate::error::Result;
-use crate::response::BodyResponseProcessor;
+use crate::response::XmlResponseProcessor;
 use crate::{Client, Ops, Prepared, Request};
 
 /// The `GetBucketOverwriteConfig` operation.
 pub struct GetBucketOverwriteConfig;
 
 impl Ops for GetBucketOverwriteConfig {
-    type Response = BodyResponseProcessor<OverwriteConfiguration>;
+    type Response = XmlResponseProcessor<OverwriteConfiguration>;
     type Body = NoneBody;
     type Query = OverwriteConfigParams;
 

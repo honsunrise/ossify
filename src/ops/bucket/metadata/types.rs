@@ -26,13 +26,18 @@ use crate::ser::OnlyKeyField;
 
 /// `ENABLED` / `DISABLED` switches used by the journal record-expiration and
 /// inventory-table configuration elements.
-#[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize)]
 pub enum MetadataConfigurationState {
     #[serde(rename = "ENABLED")]
     Enabled,
     #[serde(rename = "DISABLED")]
     Disabled,
 }
+
+crate::impl_string_enum_deserialize!(MetadataConfigurationState {
+    "ENABLED" => Enabled,
+    "DISABLED" => Disabled,
+});
 
 impl MetadataConfigurationState {
     /// Wire representation used by OSS.
@@ -382,6 +387,10 @@ pub struct MetadataConfigurationResult {
 pub struct GetBucketMetadataConfigurationResult {
     #[serde(default)]
     pub metadata_configuration_result: MetadataConfigurationResult,
+}
+
+impl crate::response::XmlRoot for GetBucketMetadataConfigurationResult {
+    const ROOT_TAG: &'static str = "GetBucketMetadataConfigurationResult";
 }
 
 #[cfg(test)]

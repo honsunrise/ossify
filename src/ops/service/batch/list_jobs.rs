@@ -13,7 +13,7 @@ use http::Method;
 use super::{ListJobsParams, ListJobsResult};
 use crate::body::NoneBody;
 use crate::error::{Error, Result};
-use crate::response::BodyResponseProcessor;
+use crate::response::XmlResponseProcessor;
 use crate::{Client, OperationScope, Ops, Prepared, Request};
 
 /// The `ListJobs` operation.
@@ -24,7 +24,7 @@ pub struct ListJobs {
 impl Ops for ListJobs {
     const SCOPE: OperationScope = OperationScope::Service;
 
-    type Response = BodyResponseProcessor<ListJobsResult>;
+    type Response = XmlResponseProcessor<ListJobsResult>;
     type Body = NoneBody;
     type Query = ListJobsParams;
 
@@ -85,6 +85,16 @@ mod tests {
     fn prepare_rejects_out_of_range_max_keys() {
         let error = ListJobs {
             params: ListJobsParams::new().max_keys(0),
+        }
+        .prepare()
+        .unwrap_err();
+        assert!(matches!(error, Error::InvalidArgument(_)));
+    }
+
+    #[test]
+    fn prepare_rejects_empty_batch_job_statuses() {
+        let error = ListJobs {
+            params: ListJobsParams::new().batch_job_statuses(""),
         }
         .prepare()
         .unwrap_err();

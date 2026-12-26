@@ -17,7 +17,7 @@ use serde::Serialize;
 use crate::body::{NoneBody, XMLBody};
 use crate::error::Result;
 use crate::ops::bucket::ServerSideEncryptionRule;
-use crate::response::{BodyResponseProcessor, EmptyResponseProcessor};
+use crate::response::{EmptyResponseProcessor, XmlResponseProcessor};
 use crate::ser::OnlyKeyField;
 use crate::{Client, Ops, Prepared, Request};
 
@@ -71,7 +71,7 @@ impl PutAgenticBucketEncryptionOps for Client {
 pub struct GetAgenticBucketEncryption;
 
 impl Ops for GetAgenticBucketEncryption {
-    type Response = BodyResponseProcessor<ServerSideEncryptionRule>;
+    type Response = XmlResponseProcessor<ServerSideEncryptionRule>;
     type Body = NoneBody;
     type Query = AgenticBucketEncryptionParams;
 

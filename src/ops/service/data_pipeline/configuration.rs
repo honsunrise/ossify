@@ -10,6 +10,8 @@
 //! - <https://help.aliyun.com/zh/oss/developer-reference/getdatapipelineconfiguration>
 //! - <https://help.aliyun.com/zh/oss/developer-reference/listdatapipelineconfigurations>
 
+use std::fmt;
+
 use serde::{Deserialize, Serialize};
 use serde_with::skip_serializing_none;
 
@@ -62,6 +64,10 @@ pub struct DataPipelineConfiguration {
     pub create_time: Option<String>,
 }
 
+impl crate::response::XmlRoot for DataPipelineConfiguration {
+    const ROOT_TAG: &'static str = "DataPipelineConfiguration";
+}
+
 /// `<Sources>` container. The service currently permits one source only.
 #[skip_serializing_none]
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -94,8 +100,10 @@ pub struct DataPipelineSourceFilterConfiguration {
 }
 
 /// `<DataPipelineEmbeddingConfiguration>` (Bailian mode).
+///
+/// The Bailian `api_key` is redacted in [`fmt::Debug`] output.
 #[skip_serializing_none]
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "PascalCase")]
 pub struct DataPipelineEmbeddingConfiguration {
     /// Currently only `bailian`.
@@ -108,8 +116,24 @@ pub struct DataPipelineEmbeddingConfiguration {
     #[serde(default)]
     pub model: String,
     /// Video sampling frame rate in (0, 1]. Default 1.0.
-    #[serde(rename = "FPS")]
+    #[serde(
+        rename = "FPS",
+        default,
+        deserialize_with = "crate::response::deserialize_finite_f64_option"
+    )]
     pub fps: Option<f64>,
+}
+
+impl fmt::Debug for DataPipelineEmbeddingConfiguration {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let api_key = if self.api_key.is_empty() { "" } else { "<redacted>" };
+        f.debug_struct("DataPipelineEmbeddingConfiguration")
+            .field("embedding_provider", &self.embedding_provider)
+            .field("api_key", &api_key)
+            .field("model", &self.model)
+            .field("fps", &self.fps)
+            .finish()
+    }
 }
 
 /// `<DataPipelineDataProcessConfiguration>` (AI VibeStudio mode).
@@ -175,6 +199,7 @@ pub struct DataPipelineInsightsSnapshot {
     /// `interval` or `dhash`.
     pub mode: Option<String>,
     /// Seconds between frames for `interval` mode, in [0.001, 600].
+    #[serde(default, deserialize_with = "crate::response::deserialize_finite_f64_option")]
     pub interval: Option<f64>,
     /// Frame count for `dhash` mode, in [1, 100].
     pub number: Option<u32>,
@@ -241,4 +266,33 @@ pub struct DataPipelineError {
     /// Required for `ignoreAndRecord`; must differ from the source bucket.
     pub error_bucket: Option<String>,
     pub error_prefix: Option<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn embedding_api_key_is_redacted_in_debug_but_serialized_to_xml() {
+        let embedding = DataPipelineEmbeddingConfiguration {
+            embedding_provider: "bailian".to_string(),
+            api_key: "sk-sentinel-secret-key".to_string(),
+            model: "text-embedding-v4".to_string(),
+            fps: None,
+        };
+        let config = DataPipelineConfiguration {
+            data_pipeline_embedding_configuration: Some(embedding.clone()),
+            ..Default::default()
+        };
+
+        let inner_debug = format!("{embedding:?}");
+        let outer_debug = format!("{config:?}");
+        assert!(inner_debug.contains("<redacted>"));
+        assert!(!inner_debug.contains("sk-sentinel-secret-key"));
+        assert!(outer_debug.contains("<redacted>"));
+        assert!(!outer_debug.contains("sk-sentinel-secret-key"));
+
+        let xml = quick_xml::se::to_string(&config).unwrap();
+        assert!(xml.contains("<ApiKey>sk-sentinel-secret-key</ApiKey>"));
+    }
 }

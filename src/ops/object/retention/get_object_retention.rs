@@ -15,7 +15,7 @@ use serde::Serialize;
 use super::Retention;
 use crate::body::NoneBody;
 use crate::error::Result;
-use crate::response::BodyResponseProcessor;
+use crate::response::XmlResponseProcessor;
 use crate::ser::OnlyKeyField;
 use crate::{Client, Ops, Prepared, Request};
 
@@ -47,11 +47,12 @@ pub struct GetObjectRetention {
 }
 
 impl Ops for GetObjectRetention {
-    type Response = BodyResponseProcessor<Retention>;
+    type Response = XmlResponseProcessor<Retention>;
     type Body = NoneBody;
     type Query = GetObjectRetentionParams;
 
     fn prepare(self) -> Result<Prepared<GetObjectRetentionParams>> {
+        crate::ops::object::validate_optional_version_id(self.params.version_id.as_deref())?;
         Ok(Prepared {
             method: Method::GET,
             key: Some(self.object_key),
@@ -138,5 +139,46 @@ mod tests {
         let parsed: Retention = quick_xml::de::from_str(xml).unwrap();
         assert_eq!(parsed.mode, Some(ObjectRetentionMode::Compliance));
         assert_eq!(parsed.retain_until_date.as_deref(), Some("2026-10-11T00:00:00.000Z"));
+    }
+
+    #[test]
+    fn prepare_rejects_empty_version_id() {
+        let err = GetObjectRetention {
+            object_key: "exampleobject".into(),
+            params: GetObjectRetentionParams::new().version_id(""),
+        }
+        .prepare()
+        .unwrap_err();
+        assert!(matches!(err, crate::Error::InvalidArgument(_)));
+    }
+
+    #[tokio::test]
+    async fn response_processor_accepts_empty_retention_and_rejects_wrong_root() {
+        use http::{Response, StatusCode};
+        use http::header::CONTENT_TYPE;
+
+        use crate::response::ResponseProcessor;
+
+        let empty_resp: reqwest::Response = Response::builder()
+            .status(StatusCode::OK)
+            .header(CONTENT_TYPE, "application/xml")
+            .body("<Retention/>")
+            .unwrap()
+            .into();
+        let parsed = <GetObjectRetention as Ops>::Response::from_response(empty_resp)
+            .await
+            .unwrap();
+        assert_eq!(parsed, Retention::default());
+
+        let error_resp: reqwest::Response = Response::builder()
+            .status(StatusCode::OK)
+            .header(CONTENT_TYPE, "application/xml")
+            .body("<Error><Code>InternalError</Code><Message>oops</Message></Error>")
+            .unwrap()
+            .into();
+        let err = <GetObjectRetention as Ops>::Response::from_response(error_resp)
+            .await
+            .unwrap_err();
+        assert!(matches!(err, crate::Error::Other(_)), "unexpected error: {err:?}");
     }
 }

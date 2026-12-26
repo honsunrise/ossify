@@ -11,7 +11,7 @@ use serde_with::skip_serializing_none;
 use crate::body::JSONBody;
 use crate::error::Result;
 use crate::ops::common::Vector;
-use crate::response::BodyResponseProcessor;
+use crate::response::JsonResponseProcessor;
 use crate::ser::OnlyKeyField;
 use crate::{Client, OperationScope, Ops, Prepared, Request};
 
@@ -57,10 +57,24 @@ impl GetVectorsRequest {
     }
 }
 
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Default)]
 pub struct GetVectorsResult {
-    #[serde(default)]
     pub vectors: Vec<Vector>,
+}
+
+impl<'de> Deserialize<'de> for GetVectorsResult {
+    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        #[derive(Deserialize)]
+        struct Wire {
+            #[serde(deserialize_with = "crate::response::deserialize_null_default")]
+            vectors: Vec<Vector>,
+        }
+        let wire = Wire::deserialize(crate::response::MapOnlyStructDeserializer(deserializer))?;
+        Ok(Self { vectors: wire.vectors })
+    }
 }
 
 pub struct GetVectors {
@@ -70,7 +84,7 @@ pub struct GetVectors {
 impl Ops for GetVectors {
     const SCOPE: OperationScope = OperationScope::VectorBucket;
 
-    type Response = BodyResponseProcessor<GetVectorsResult>;
+    type Response = JsonResponseProcessor<GetVectorsResult>;
     type Body = JSONBody<GetVectorsRequest>;
     type Query = GetVectorsParams;
 

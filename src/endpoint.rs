@@ -30,6 +30,17 @@ pub(crate) fn valid_bucket_label(name: &str) -> bool {
 
 impl Client {
     pub(crate) fn request_at(&self, method: Method, scheme: &str, host: &str, path: &str) -> Result<Request> {
+        self.request_at_with_defaults(method, scheme, host, path, true)
+    }
+
+    fn request_at_with_defaults(
+        &self,
+        method: Method,
+        scheme: &str,
+        host: &str,
+        path: &str,
+        include_default_headers: bool,
+    ) -> Result<Request> {
         let url = Url::parse(&format!("{scheme}://{host}{path}"))?;
         if url.path() != path {
             return Err(Error::InvalidArgument(
@@ -37,7 +48,9 @@ impl Client {
             ));
         }
         let mut req = Request::new(method, url);
-        req.headers_mut().clone_from(&self.default_headers);
+        if include_default_headers {
+            req.headers_mut().clone_from(&self.default_headers);
+        }
         req.headers_mut().insert(HOST, host.parse()?);
         Ok(req)
     }
@@ -49,6 +62,17 @@ impl Client {
         method: Method,
         key: Option<&str>,
         public: bool,
+    ) -> Result<(Request, String)> {
+        self.object_request_with_defaults(scope, method, key, public, true)
+    }
+
+    pub(crate) fn object_request_with_defaults(
+        &self,
+        scope: OperationScope,
+        method: Method,
+        key: Option<&str>,
+        public: bool,
+        include_default_headers: bool,
     ) -> Result<(Request, String)> {
         use OperationScope::{Bucket, OptionalBucket, Service, VectorBucket, VectorService};
 
@@ -98,7 +122,10 @@ impl Client {
             (UrlStyle::Path, Some(_), _) => Cow::Borrowed(canonical.as_str()),
             _ => Cow::Borrowed(key_path),
         };
-        Ok((self.request_at(method, scheme, &target_host, &path)?, canonical))
+        Ok((
+            self.request_at_with_defaults(method, scheme, &target_host, &path, include_default_headers)?,
+            canonical,
+        ))
     }
 }
 
@@ -171,6 +198,30 @@ mod tests {
         let (_, uri) = scoped
             .object_request(OperationScope::VectorService, Method::GET, None, false)
             .unwrap();
+        assert_eq!(uri, "/acs%3Aossvector%3Acn-hangzhou%3A%3A/");
+
+        // UrlStyle::CName preserves the configured host verbatim for both VectorBucket and VectorService.
+        let cname_bucket = Client::builder()
+            .endpoint("https://photos-1234.regional.example:8443")
+            .region("cn-hangzhou")
+            .bucket("photos")
+            .account_id("1234")
+            .url_style(UrlStyle::CName)
+            .access_key_id("test")
+            .access_key_secret("secret")
+            .build()
+            .unwrap();
+        let (req, uri) = cname_bucket
+            .object_request(OperationScope::VectorBucket, Method::GET, None, false)
+            .unwrap();
+        assert_eq!(req.url().as_str(), "https://photos-1234.regional.example:8443/");
+        assert_eq!(uri, "/acs%3Aossvector%3Acn-hangzhou%3A1234%3Aphotos/");
+
+        let cname_regional = client().url_style(UrlStyle::CName).build().unwrap();
+        let (req, uri) = cname_regional
+            .object_request(OperationScope::VectorService, Method::GET, None, false)
+            .unwrap();
+        assert_eq!(req.url().as_str(), "https://regional.example:8443/");
         assert_eq!(uri, "/acs%3Aossvector%3Acn-hangzhou%3A%3A/");
     }
 

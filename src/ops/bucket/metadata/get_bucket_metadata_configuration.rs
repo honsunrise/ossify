@@ -17,7 +17,7 @@ use super::{
 };
 use crate::body::NoneBody;
 use crate::error::Result;
-use crate::response::BodyResponseProcessor;
+use crate::response::XmlResponseProcessor;
 use crate::{Client, Ops, Prepared, Request};
 
 /// The `GetBucketMetadataConfiguration` operation.
@@ -26,7 +26,7 @@ pub struct GetBucketMetadataConfiguration {
 }
 
 impl Ops for GetBucketMetadataConfiguration {
-    type Response = BodyResponseProcessor<GetBucketMetadataConfigurationResult>;
+    type Response = XmlResponseProcessor<GetBucketMetadataConfigurationResult>;
     type Body = NoneBody;
     type Query = MetadataConfigurationParams;
 

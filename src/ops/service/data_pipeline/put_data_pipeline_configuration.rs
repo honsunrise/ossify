@@ -55,6 +55,38 @@ impl Ops for PutDataPipelineConfiguration {
     const SCOPE: OperationScope = OperationScope::Service;
 
     fn prepare(self) -> Result<Prepared<PutDataPipelineConfigurationParams, DataPipelineConfiguration>> {
+        if self.data_pipeline_name.is_empty() {
+            return Err(crate::Error::InvalidArgument(
+                "data_pipeline_name must not be empty".into(),
+            ));
+        }
+        if self.role.is_empty() {
+            return Err(crate::Error::InvalidArgument("role must not be empty".into()));
+        }
+        if let Some(fps) = self
+            .configuration
+            .data_pipeline_embedding_configuration
+            .as_ref()
+            .and_then(|cfg| cfg.fps)
+        {
+            if !fps.is_finite() {
+                return Err(crate::Error::InvalidArgument("fps must be finite".into()));
+            }
+        }
+        if let Some(interval) = self
+            .configuration
+            .data_pipeline_data_process_configuration
+            .as_ref()
+            .and_then(|cfg| cfg.insights.as_ref())
+            .and_then(|insights| insights.video.as_ref())
+            .and_then(|video| video.frame_embedding.as_ref())
+            .and_then(|fe| fe.snapshot.as_ref())
+            .and_then(|snapshot| snapshot.interval)
+        {
+            if !interval.is_finite() {
+                return Err(crate::Error::InvalidArgument("interval must be finite".into()));
+            }
+        }
         Ok(Prepared {
             method: Method::POST,
             query: Some(PutDataPipelineConfigurationParams::new(self.data_pipeline_name, self.role)),
@@ -95,5 +127,24 @@ impl PutDataPipelineConfigurationOps for Client {
             configuration,
         })
         .await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn empty_name_or_role_is_rejected() {
+        for (name, role) in [("", "role-a"), ("pipe-a", ""), ("", "")] {
+            let err = PutDataPipelineConfiguration {
+                data_pipeline_name: name.to_string(),
+                role: role.to_string(),
+                configuration: DataPipelineConfiguration::default(),
+            }
+            .prepare()
+            .unwrap_err();
+            assert!(matches!(err, crate::Error::InvalidArgument(_)));
+        }
     }
 }

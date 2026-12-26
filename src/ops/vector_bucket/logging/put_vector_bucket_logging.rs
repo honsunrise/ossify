@@ -28,7 +28,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::body::JSONBody;
 use crate::error::Result;
-use crate::ops::bucket::logging::{BucketLoggingStatus, PutBucketLoggingParams};
+use crate::ops::bucket::logging::{BucketLoggingStatus, LoggingEnabled, PutBucketLoggingParams};
 use crate::response::EmptyResponseProcessor;
 use crate::{Client, OperationScope, Ops, Prepared, Request};
 
@@ -36,10 +36,69 @@ use crate::{Client, OperationScope, Ops, Prepared, Request};
 ///
 /// The inner [`BucketLoggingStatus`] is the shared ordinary-bucket model, so
 /// both APIs use the same `LoggingEnabled` representation.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct VectorBucketLoggingStatus {
     #[serde(rename = "BucketLoggingStatus")]
     pub bucket_logging_status: BucketLoggingStatus,
+}
+
+impl<'de> Deserialize<'de> for VectorBucketLoggingStatus {
+    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        struct LoggingEnabledWire(LoggingEnabled);
+
+        impl<'de> Deserialize<'de> for LoggingEnabledWire {
+            fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
+            where
+                D: serde::Deserializer<'de>,
+            {
+                #[derive(Deserialize)]
+                #[serde(rename_all = "PascalCase")]
+                struct Wire {
+                    target_bucket: String,
+                    target_prefix: Option<String>,
+                    logging_role: Option<String>,
+                }
+                let wire = Wire::deserialize(crate::response::MapOnlyStructDeserializer(deserializer))?;
+                Ok(Self(LoggingEnabled {
+                    target_bucket: wire.target_bucket,
+                    target_prefix: wire.target_prefix,
+                    logging_role: wire.logging_role,
+                }))
+            }
+        }
+
+        struct BucketLoggingStatusWire(BucketLoggingStatus);
+
+        impl<'de> Deserialize<'de> for BucketLoggingStatusWire {
+            fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
+            where
+                D: serde::Deserializer<'de>,
+            {
+                #[derive(Deserialize)]
+                #[serde(rename_all = "PascalCase")]
+                struct Wire {
+                    logging_enabled: Option<LoggingEnabledWire>,
+                }
+                let wire = Wire::deserialize(crate::response::MapOnlyStructDeserializer(deserializer))?;
+                Ok(Self(BucketLoggingStatus {
+                    logging_enabled: wire.logging_enabled.map(|w| w.0),
+                }))
+            }
+        }
+
+        #[derive(Deserialize)]
+        struct Wire {
+            #[serde(rename = "BucketLoggingStatus")]
+            bucket_logging_status: BucketLoggingStatusWire,
+        }
+        let wire = Wire::deserialize(crate::response::MapOnlyStructDeserializer(deserializer))?;
+        Ok(Self {
+            bucket_logging_status: wire.bucket_logging_status.0,
+        })
+    }
 }
 
 impl From<BucketLoggingStatus> for VectorBucketLoggingStatus {

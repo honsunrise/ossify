@@ -15,7 +15,7 @@ use serde_with::skip_serializing_none;
 use super::get_vector_bucket::VectorBucketInfo;
 use crate::body::NoneBody;
 use crate::error::Result;
-use crate::response::BodyResponseProcessor;
+use crate::response::JsonResponseProcessor;
 use crate::{Client, OperationScope, Ops, Prepared, Request};
 
 /// Query parameters for [`ListVectorBuckets`].
@@ -73,17 +73,42 @@ pub struct ListVectorBucketsResult {
     pub buckets: Vec<VectorBucketInfo>,
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "PascalCase")]
 struct ListVectorBucketsPayload {
     prefix: Option<String>,
     marker: Option<String>,
     max_keys: Option<u32>,
-    #[serde(default)]
     is_truncated: bool,
     next_marker: Option<String>,
-    #[serde(default)]
     buckets: Vec<VectorBucketInfo>,
+}
+
+impl<'de> Deserialize<'de> for ListVectorBucketsPayload {
+    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "PascalCase")]
+        struct Wire {
+            prefix: Option<String>,
+            marker: Option<String>,
+            max_keys: Option<u32>,
+            #[serde(default)]
+            is_truncated: bool,
+            next_marker: Option<String>,
+            #[serde(default)]
+            buckets: Vec<VectorBucketInfo>,
+        }
+        let wire = Wire::deserialize(crate::response::MapOnlyStructDeserializer(deserializer))?;
+        Ok(Self {
+            prefix: wire.prefix,
+            marker: wire.marker,
+            max_keys: wire.max_keys,
+            is_truncated: wire.is_truncated,
+            next_marker: wire.next_marker,
+            buckets: wire.buckets,
+        })
+    }
 }
 
 #[derive(Deserialize)]
@@ -99,7 +124,7 @@ impl<'de> Deserialize<'de> for ListVectorBucketsResult {
     {
         let ListVectorBucketsEnvelope {
             list_all_my_buckets_result,
-        } = ListVectorBucketsEnvelope::deserialize(deserializer)?;
+        } = ListVectorBucketsEnvelope::deserialize(crate::response::MapOnlyStructDeserializer(deserializer))?;
         Ok(Self {
             prefix: list_all_my_buckets_result.prefix,
             marker: list_all_my_buckets_result.marker,
@@ -116,7 +141,7 @@ pub struct ListVectorBuckets {
 }
 
 impl Ops for ListVectorBuckets {
-    type Response = BodyResponseProcessor<ListVectorBucketsResult>;
+    type Response = JsonResponseProcessor<ListVectorBucketsResult>;
     type Body = NoneBody;
     type Query = ListVectorBucketsParams;
 
@@ -138,6 +163,9 @@ impl Ops for ListVectorBuckets {
 
 pub trait ListVectorBucketsOps {
     /// List vector buckets belonging to the current account/region.
+    ///
+    /// Requires a regional endpoint (do not call on a bucket-scoped
+    /// [`UrlStyle::CName`](crate::UrlStyle::CName) client).
     ///
     /// Official document: <https://www.alibabacloud.com/help/en/oss/developer-reference/listvectorbuckets>
     fn list_vector_buckets(

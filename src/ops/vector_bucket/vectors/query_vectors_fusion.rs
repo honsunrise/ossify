@@ -24,14 +24,14 @@ use serde_with::skip_serializing_none;
 
 use super::query_vectors::VectorFilter;
 use crate::body::JSONBody;
-use crate::error::Result;
-use crate::response::BodyResponseProcessor;
+use crate::error::{Error, Result};
+use crate::response::JsonResponseProcessor;
 use crate::ser::OnlyKeyField;
 use crate::{Client, OperationScope, Ops, Prepared, Request};
 
 /// One `knn` clause of a Fusion query.
 #[skip_serializing_none]
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FusionKnnQuery {
     /// Name of a `vector` field in the index schema.
@@ -46,6 +46,36 @@ pub struct FusionKnnQuery {
     pub num_candidates: Option<u32>,
     /// Weight of this clause in a fused result.
     pub boost: Option<f32>,
+}
+
+impl<'de> Deserialize<'de> for FusionKnnQuery {
+    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Wire {
+            field: String,
+            #[serde(deserialize_with = "crate::response::deserialize_finite_f32_vec")]
+            query_vector: Vec<f32>,
+            top_k: Option<u32>,
+            filter: Option<Value>,
+            num_candidates: Option<u32>,
+            #[serde(default, deserialize_with = "crate::response::deserialize_finite_f32_option")]
+            boost: Option<f32>,
+        }
+
+        let wire = Wire::deserialize(crate::response::MapOnlyStructDeserializer(deserializer))?;
+        Ok(Self {
+            field: wire.field,
+            query_vector: wire.query_vector,
+            top_k: wire.top_k,
+            filter: wire.filter,
+            num_candidates: wire.num_candidates,
+            boost: wire.boost,
+        })
+    }
 }
 
 impl FusionKnnQuery {
@@ -84,17 +114,75 @@ impl FusionKnnQuery {
         self.boost = Some(value);
         self
     }
+
+    fn validate(&self) -> Result<()> {
+        for (idx, value) in self.query_vector.iter().enumerate() {
+            if !value.is_finite() {
+                return Err(Error::InvalidArgument(format!(
+                    "FusionKnnQuery '{}' query_vector[{idx}] must be finite",
+                    self.field
+                )));
+            }
+        }
+        if let Some(boost) = self.boost {
+            if !boost.is_finite() {
+                return Err(Error::InvalidArgument(format!(
+                    "FusionKnnQuery '{}' boost must be finite",
+                    self.field
+                )));
+            }
+        }
+        Ok(())
+    }
 }
 
 /// Wire shape of the top-level `knn` member.
 ///
 /// The service accepts either a single object or an array of objects. Both
 /// shapes are preserved during serialization.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(untagged)]
 pub enum FusionKnnQueries {
     One(FusionKnnQuery),
     Many(Vec<FusionKnnQuery>),
+}
+
+impl<'de> Deserialize<'de> for FusionKnnQueries {
+    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        struct FusionKnnQueriesVisitor;
+
+        impl<'de> serde::de::Visitor<'de> for FusionKnnQueriesVisitor {
+            type Value = FusionKnnQueries;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("a FusionKnnQuery object or an array of FusionKnnQuery objects")
+            }
+
+            fn visit_map<A>(self, map: A) -> std::result::Result<Self::Value, A::Error>
+            where
+                A: serde::de::MapAccess<'de>,
+            {
+                let query = FusionKnnQuery::deserialize(serde::de::value::MapAccessDeserializer::new(map))?;
+                Ok(FusionKnnQueries::One(query))
+            }
+
+            fn visit_seq<A>(self, mut seq: A) -> std::result::Result<Self::Value, A::Error>
+            where
+                A: serde::de::SeqAccess<'de>,
+            {
+                let mut queries = Vec::with_capacity(seq.size_hint().unwrap_or(0));
+                while let Some(query) = seq.next_element::<FusionKnnQuery>()? {
+                    queries.push(query);
+                }
+                Ok(FusionKnnQueries::Many(queries))
+            }
+        }
+
+        deserializer.deserialize_any(FusionKnnQueriesVisitor)
+    }
 }
 
 impl From<FusionKnnQuery> for FusionKnnQueries {
@@ -109,12 +197,41 @@ impl From<Vec<FusionKnnQuery>> for FusionKnnQueries {
     }
 }
 
+impl FusionKnnQueries {
+    fn validate(&self) -> Result<()> {
+        match self {
+            Self::One(query) => query.validate(),
+            Self::Many(queries) => {
+                for query in queries {
+                    query.validate()?;
+                }
+                Ok(())
+            },
+        }
+    }
+}
+
 /// Simple retriever that selects documents by a scalar/full-text query.
 #[skip_serializing_none]
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FusionSimpleRetriever {
     pub query: Value,
+}
+
+impl<'de> Deserialize<'de> for FusionSimpleRetriever {
+    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Wire {
+            query: Value,
+        }
+        let wire = Wire::deserialize(crate::response::MapOnlyStructDeserializer(deserializer))?;
+        Ok(Self { query: wire.query })
+    }
 }
 
 impl FusionSimpleRetriever {
@@ -130,7 +247,7 @@ impl FusionSimpleRetriever {
 }
 
 /// Normalization applied to a weighted retriever component.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub enum FusionNormalizer {
     #[serde(rename = "none")]
     None,
@@ -140,14 +257,42 @@ pub enum FusionNormalizer {
     L2,
 }
 
+crate::impl_string_enum_deserialize!(FusionNormalizer {
+    "none" => None,
+    "minMax" => MinMax,
+    "l2" => L2,
+});
+
 /// One component of an RRF or weighted retriever.
 #[skip_serializing_none]
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FusionRetrieverComponent {
     pub retriever: FusionRetriever,
     pub weight: Option<f32>,
     pub normalizer: Option<FusionNormalizer>,
+}
+
+impl<'de> Deserialize<'de> for FusionRetrieverComponent {
+    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Wire {
+            retriever: FusionRetriever,
+            #[serde(default, deserialize_with = "crate::response::deserialize_finite_f32_option")]
+            weight: Option<f32>,
+            normalizer: Option<FusionNormalizer>,
+        }
+        let wire = Wire::deserialize(crate::response::MapOnlyStructDeserializer(deserializer))?;
+        Ok(Self {
+            retriever: wire.retriever,
+            weight: wire.weight,
+            normalizer: wire.normalizer,
+        })
+    }
 }
 
 impl FusionRetrieverComponent {
@@ -168,11 +313,22 @@ impl FusionRetrieverComponent {
         self.normalizer = Some(value);
         self
     }
+
+    fn validate(&self) -> Result<()> {
+        if let Some(weight) = self.weight {
+            if !weight.is_finite() {
+                return Err(Error::InvalidArgument(
+                    "FusionRetrieverComponent weight must be finite".into(),
+                ));
+            }
+        }
+        self.retriever.validate()
+    }
 }
 
 /// Reciprocal Rank Fusion compound retriever.
 #[skip_serializing_none]
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FusionRrfRetriever {
     /// Ranking smoothing constant, 1–65536. Defaults to 50.
@@ -180,6 +336,27 @@ pub struct FusionRrfRetriever {
     /// Number of results taken from each component. Defaults to 100.
     pub window_size: Option<u32>,
     pub retrievers: Vec<FusionRetrieverComponent>,
+}
+
+impl<'de> Deserialize<'de> for FusionRrfRetriever {
+    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Wire {
+            k: Option<u32>,
+            window_size: Option<u32>,
+            retrievers: Vec<FusionRetrieverComponent>,
+        }
+        let wire = Wire::deserialize(crate::response::MapOnlyStructDeserializer(deserializer))?;
+        Ok(Self {
+            k: wire.k,
+            window_size: wire.window_size,
+            retrievers: wire.retrievers,
+        })
+    }
 }
 
 impl FusionRrfRetriever {
@@ -204,12 +381,31 @@ impl FusionRrfRetriever {
 
 /// Weighted-sum compound retriever.
 #[skip_serializing_none]
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FusionWeightRetriever {
     /// Number of results taken from each component. Defaults to 100.
     pub window_size: Option<u32>,
     pub retrievers: Vec<FusionRetrieverComponent>,
+}
+
+impl<'de> Deserialize<'de> for FusionWeightRetriever {
+    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Wire {
+            window_size: Option<u32>,
+            retrievers: Vec<FusionRetrieverComponent>,
+        }
+        let wire = Wire::deserialize(crate::response::MapOnlyStructDeserializer(deserializer))?;
+        Ok(Self {
+            window_size: wire.window_size,
+            retrievers: wire.retrievers,
+        })
+    }
 }
 
 impl FusionWeightRetriever {
@@ -254,15 +450,39 @@ impl FusionRetriever {
     pub fn weight(retriever: FusionWeightRetriever) -> Self {
         Self::Weight(retriever)
     }
+
+    fn validate(&self) -> Result<()> {
+        match self {
+            Self::Knn(query) => query.validate(),
+            Self::Simple(_) => Ok(()),
+            Self::Rrf(rrf) => {
+                for component in &rrf.retrievers {
+                    component.validate()?;
+                }
+                Ok(())
+            },
+            Self::Weight(weight) => {
+                for component in &weight.retrievers {
+                    component.validate()?;
+                }
+                Ok(())
+            },
+        }
+    }
 }
 
 /// Sort order of one Fusion result field.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum FusionSortOrder {
     Asc,
     Desc,
 }
+
+crate::impl_string_enum_deserialize!(FusionSortOrder {
+    "asc" => Asc,
+    "desc" => Desc,
+});
 
 /// One entry of the `sort` array.
 ///
@@ -273,10 +493,25 @@ pub enum FusionSortOrder {
 pub struct FusionSort(pub BTreeMap<String, FusionSortOptions>);
 
 /// Options attached to a sort field.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FusionSortOptions {
     pub order: FusionSortOrder,
+}
+
+impl<'de> Deserialize<'de> for FusionSortOptions {
+    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Wire {
+            order: FusionSortOrder,
+        }
+        let wire = Wire::deserialize(crate::response::MapOnlyStructDeserializer(deserializer))?;
+        Ok(Self { order: wire.order })
+    }
 }
 
 impl FusionSort {
@@ -296,7 +531,7 @@ pub struct QueryVectorsFusionParams {
 
 /// JSON body of [`QueryVectorsFusion`].
 #[skip_serializing_none]
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct QueryVectorsFusionRequest {
     pub index_name: String,
@@ -309,6 +544,42 @@ pub struct QueryVectorsFusionRequest {
     pub limit: Option<u32>,
     pub next_token: Option<String>,
     pub sort: Option<Vec<FusionSort>>,
+}
+
+impl<'de> Deserialize<'de> for QueryVectorsFusionRequest {
+    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Wire {
+            index_name: String,
+            knn: Option<FusionKnnQueries>,
+            query: Option<Value>,
+            retriever: Option<FusionRetriever>,
+            return_metadata: Option<bool>,
+            return_metadata_fields: Option<Vec<String>>,
+            partition_keys: Option<Vec<String>>,
+            limit: Option<u32>,
+            next_token: Option<String>,
+            sort: Option<Vec<FusionSort>>,
+        }
+
+        let wire = Wire::deserialize(crate::response::MapOnlyStructDeserializer(deserializer))?;
+        Ok(Self {
+            index_name: wire.index_name,
+            knn: wire.knn,
+            query: wire.query,
+            retriever: wire.retriever,
+            return_metadata: wire.return_metadata,
+            return_metadata_fields: wire.return_metadata_fields,
+            partition_keys: wire.partition_keys,
+            limit: wire.limit,
+            next_token: wire.next_token,
+            sort: wire.sort,
+        })
+    }
 }
 
 impl QueryVectorsFusionRequest {
@@ -381,25 +652,43 @@ impl QueryVectorsFusionRequest {
         self.sort.get_or_insert_with(Vec::new).push(sort);
         self
     }
+
+    fn validate(&self) -> Result<()> {
+        if let Some(knn) = &self.knn {
+            knn.validate()?;
+        }
+        if let Some(retriever) = &self.retriever {
+            retriever.validate()?;
+        }
+        Ok(())
+    }
 }
 
-/// One hit returned by [`QueryVectorsFusion`].
-#[skip_serializing_none]
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-pub struct FusionVector {
-    pub key: String,
-    pub score: Option<f32>,
-    #[serde(default)]
-    pub metadata: Option<HashMap<String, Value>>,
+crate::map_only_json_struct! {
+    /// One hit returned by [`QueryVectorsFusion`].
+    #[skip_serializing_none]
+    #[derive(Debug, Clone, Default, PartialEq, Serialize)]
+    pub struct FusionVector {
+        pub key: String,
+        #[serde(default, deserialize_with = "crate::response::deserialize_finite_f32_option")]
+        pub score: Option<f32>,
+        #[serde(
+            default,
+            deserialize_with = "crate::response::deserialize_strict_json_map_option"
+        )]
+        pub metadata: Option<HashMap<String, Value>>,
+    }
 }
 
-/// Response body of [`QueryVectorsFusion`].
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct QueryVectorsFusionResult {
-    #[serde(default)]
-    pub vectors: Vec<FusionVector>,
-    pub next_token: Option<String>,
+crate::map_only_json_struct! {
+    /// Response body of [`QueryVectorsFusion`].
+    #[derive(Debug, Clone, Default, PartialEq, Serialize)]
+    #[serde(rename_all = "camelCase")]
+    pub struct QueryVectorsFusionResult {
+        #[serde(deserialize_with = "crate::response::deserialize_null_default")]
+        pub vectors: Vec<FusionVector>,
+        pub next_token: Option<String>,
+    }
 }
 
 pub struct QueryVectorsFusion {
@@ -409,11 +698,12 @@ pub struct QueryVectorsFusion {
 impl Ops for QueryVectorsFusion {
     const SCOPE: OperationScope = OperationScope::VectorBucket;
 
-    type Response = BodyResponseProcessor<QueryVectorsFusionResult>;
+    type Response = JsonResponseProcessor<QueryVectorsFusionResult>;
     type Body = JSONBody<QueryVectorsFusionRequest>;
     type Query = QueryVectorsFusionParams;
 
     fn prepare(self) -> Result<Prepared<QueryVectorsFusionParams, QueryVectorsFusionRequest>> {
+        self.request.validate()?;
         Ok(Prepared {
             method: Method::POST,
             query: Some(QueryVectorsFusionParams::default()),
@@ -533,5 +823,62 @@ mod tests {
             serde_json::json!("AliBrand")
         );
         assert_eq!(parsed.next_token.as_deref(), Some("CAESABgB"));
+    }
+
+    #[test]
+    fn prepare_rejects_non_finite_floats_and_accepts_finite_values() {
+        for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            let single_vec = QueryVectorsFusion {
+                request: QueryVectorsFusionRequest::new("idx")
+                    .knn(FusionKnnQuery::new("v", vec![0.5, bad])),
+            };
+            assert!(matches!(single_vec.prepare(), Err(Error::InvalidArgument(_))));
+
+            let single_boost = QueryVectorsFusion {
+                request: QueryVectorsFusionRequest::new("idx")
+                    .knn(FusionKnnQuery::new("v", vec![0.5]).boost(bad)),
+            };
+            assert!(matches!(single_boost.prepare(), Err(Error::InvalidArgument(_))));
+
+            let multi_knn = QueryVectorsFusion {
+                request: QueryVectorsFusionRequest::new("idx").knns(vec![
+                    FusionKnnQuery::new("v1", vec![0.1]),
+                    FusionKnnQuery::new("v2", vec![bad]),
+                ]),
+            };
+            assert!(matches!(multi_knn.prepare(), Err(Error::InvalidArgument(_))));
+
+            let nested_weight = QueryVectorsFusion {
+                request: QueryVectorsFusionRequest::new("idx").retriever(FusionRetriever::weight(
+                    FusionWeightRetriever::new(vec![
+                        FusionRetrieverComponent::new(FusionRetriever::knn(FusionKnnQuery::new(
+                            "v",
+                            vec![0.1],
+                        )))
+                        .weight(bad),
+                    ]),
+                )),
+            };
+            assert!(matches!(nested_weight.prepare(), Err(Error::InvalidArgument(_))));
+
+            let nested_rrf_knn = QueryVectorsFusion {
+                request: QueryVectorsFusionRequest::new("idx").retriever(FusionRetriever::rrf(
+                    FusionRrfRetriever::new(vec![FusionRetrieverComponent::new(FusionRetriever::knn(
+                        FusionKnnQuery::new("v", vec![0.1, bad]),
+                    ))]),
+                )),
+            };
+            assert!(matches!(nested_rrf_knn.prepare(), Err(Error::InvalidArgument(_))));
+        }
+
+        let valid = QueryVectorsFusion {
+            request: QueryVectorsFusionRequest::new("idx")
+                .knn(FusionKnnQuery::new("v", vec![0.5, -1.25]).boost(1.5))
+                .retriever(FusionRetriever::rrf(FusionRrfRetriever::new(vec![
+                    FusionRetrieverComponent::new(FusionRetriever::knn(FusionKnnQuery::new("v", vec![0.25])))
+                        .weight(0.75),
+                ]))),
+        };
+        assert!(valid.prepare().is_ok());
     }
 }

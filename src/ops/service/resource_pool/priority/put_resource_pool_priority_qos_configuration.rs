@@ -27,9 +27,11 @@ impl Ops for PutResourcePoolPriorityQosConfiguration {
     const SCOPE: OperationScope = OperationScope::Service;
 
     fn prepare(self) -> Result<Prepared<PriorityQosParams, PriorityQosConfiguration>> {
+        let params = PriorityQosParams::new(self.resource_pool);
+        params.validate()?;
         Ok(Prepared {
             method: Method::PUT,
-            query: Some(PriorityQosParams::new(self.resource_pool)),
+            query: Some(params),
             body: Some(self.configuration),
             ..Default::default()
         })
@@ -81,5 +83,16 @@ mod tests {
             "priorityQos&resourcePool=hz-rp-03"
         );
         assert_eq!(prepared.body.unwrap().priority_count, 3);
+    }
+
+    #[test]
+    fn prepare_rejects_empty_resource_pool() {
+        let err = PutResourcePoolPriorityQosConfiguration {
+            resource_pool: String::new(),
+            configuration: PriorityQosConfiguration::new(3, 1),
+        }
+        .prepare()
+        .unwrap_err();
+        assert!(matches!(err, crate::Error::InvalidArgument(_)));
     }
 }

@@ -13,7 +13,7 @@ use super::common::{ACTION_LIST, empty_string_as_none};
 use super::configuration::DataPipelineConfiguration;
 use crate::body::NoneBody;
 use crate::error::Result;
-use crate::response::BodyResponseProcessor;
+use crate::response::XmlResponseProcessor;
 use crate::ser::OnlyKeyField;
 use crate::{Client, OperationScope, Ops, Prepared, Request};
 
@@ -109,6 +109,10 @@ pub struct ListDataPipelineConfigurationsResult {
     pub next_token: Option<String>,
 }
 
+impl crate::response::XmlRoot for ListDataPipelineConfigurationsResult {
+    const ROOT_TAG: &'static str = "ListDataPipelineConfigurationsResult";
+}
+
 /// The `ListDataPipelineConfigurations` operation
 /// (`POST /?action=listDataPipelineConfigurations&dataPipeline&...`).
 pub struct ListDataPipelineConfigurations {
@@ -116,13 +120,18 @@ pub struct ListDataPipelineConfigurations {
 }
 
 impl Ops for ListDataPipelineConfigurations {
-    type Response = BodyResponseProcessor<ListDataPipelineConfigurationsResult>;
+    type Response = XmlResponseProcessor<ListDataPipelineConfigurationsResult>;
     type Body = NoneBody;
     type Query = ListDataPipelineConfigurationsParams;
 
     const SCOPE: OperationScope = OperationScope::Service;
 
     fn prepare(self) -> Result<Prepared<ListDataPipelineConfigurationsParams>> {
+        if self.params.input_bucket.as_deref() == Some("") {
+            return Err(crate::Error::InvalidArgument(
+                "input_bucket must not be empty; omit it to list configurations for all buckets".into(),
+            ));
+        }
         Ok(Prepared {
             method: Method::POST,
             query: Some(self.params),
@@ -152,5 +161,18 @@ impl ListDataPipelineConfigurationsOps for Client {
             params: params.unwrap_or_default(),
         })
         .await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn empty_input_bucket_is_rejected() {
+        let ops = ListDataPipelineConfigurations {
+            params: ListDataPipelineConfigurationsParams::new().input_bucket(""),
+        };
+        assert!(matches!(ops.prepare(), Err(crate::Error::InvalidArgument(_))));
     }
 }

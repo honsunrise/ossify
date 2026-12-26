@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::HashSet;
 use std::fmt::Write;
 
@@ -9,7 +10,7 @@ use jiff::fmt::rfc2822;
 use serde::Serialize;
 
 use crate::credentials::Credentials;
-use crate::{QueryAuthOptions, ser};
+use crate::{Error, QueryAuthOptions, ser};
 
 const UNSIGNED_PAYLOAD: &str = "UNSIGNED-PAYLOAD";
 const SIGNATURE_VERSION: &str = "OSS4-HMAC-SHA256";
@@ -70,18 +71,17 @@ where
     if !is_query_auth {
         set_signing_headers(request.headers_mut(), credentials, datetime, &datetime_iso8601_str)?;
     }
+    let payload = resolve_content_sha256(request.headers_mut(), is_query_auth)?;
     let headers = request.headers();
     let names = signed_additional_names(headers, additional_headers);
     let canonical_additional_headers_str = names.join(";");
     let canonical_headers_str = canonical_headers(headers, &names)?;
-    let payload = headers
-        .get("x-oss-content-sha256")
-        .map(HeaderValue::to_str)
-        .transpose()?
-        .unwrap_or(UNSIGNED_PAYLOAD);
 
     // Canonical query
     let mut canonical_query = if let Some(query_auth_options) = query_auth_options {
+        validate_query_auth_options(&query_auth_options)?;
+        let has_security_token = credentials.security_token.is_some();
+        let has_additional_headers = !canonical_additional_headers_str.is_empty();
         let with_credential = WithCredentialQuery {
             x_oss_credential: format!("{}/{scope}", credentials.access_key_id),
             x_oss_client: SDK_CLIENT,
@@ -92,7 +92,8 @@ where
             query_auth_options,
             query,
         };
-        ser::to_string(&with_credential)?
+        let serialized = ser::to_string(&with_credential)?;
+        dedup_presign_query(&serialized, has_security_token, has_additional_headers)?
     } else if let Some(query) = query {
         ser::to_string(query)?
     } else {
@@ -141,6 +142,104 @@ where
     Ok(())
 }
 
+fn is_reserved_presign_param(key: &str) -> bool {
+    key.eq_ignore_ascii_case("x-oss-signature")
+        || key.eq_ignore_ascii_case("x-oss-signature-version")
+        || key.eq_ignore_ascii_case("x-oss-credential")
+        || key.eq_ignore_ascii_case("x-oss-date")
+        || key.eq_ignore_ascii_case("x-oss-expires")
+        || key.eq_ignore_ascii_case("x-oss-security-token")
+        || key.eq_ignore_ascii_case("x-oss-additional-headers")
+        || key.eq_ignore_ascii_case("x-oss-client")
+}
+
+fn validate_query_auth_options(options: &QueryAuthOptions) -> Result<()> {
+    if options.version_id.as_deref() == Some("") {
+        return Err(Error::InvalidArgument(
+            "version_id must not be empty; omit it to target the latest version".into(),
+        )
+        .into());
+    }
+    for (key, value) in &options.additional_parameters {
+        if is_reserved_presign_param(key) {
+            return Err(Error::InvalidArgument(format!(
+                "query parameter '{key}' is managed by the signer and cannot be set via additional_parameters"
+            ))
+            .into());
+        }
+        if key == "versionId" && value.is_empty() {
+            return Err(Error::InvalidArgument(
+                "versionId must not be empty; omit it to target the latest version".into(),
+            )
+            .into());
+        }
+    }
+    Ok(())
+}
+
+fn dedup_presign_query(query: &str, has_security_token: bool, has_additional_headers: bool) -> Result<String> {
+    if query.is_empty() {
+        return Ok(String::new());
+    }
+    let mut output = String::with_capacity(query.len());
+    let mut prev: Option<(&str, Option<&str>)> = None;
+    for pair in query.split('&') {
+        let (key, value) = match pair.split_once('=') {
+            Some((k, v)) => (k, Some(v)),
+            None => (pair, None),
+        };
+        if key.eq_ignore_ascii_case("x-oss-signature")
+            || (!has_security_token && key.eq_ignore_ascii_case("x-oss-security-token"))
+            || (!has_additional_headers && key.eq_ignore_ascii_case("x-oss-additional-headers"))
+        {
+            return Err(Error::InvalidArgument(format!(
+                "query parameter '{key}' is reserved for signing and cannot be set manually"
+            ))
+            .into());
+        }
+        if let Some((prev_key, prev_value)) = prev {
+            if key == prev_key {
+                if value == prev_value {
+                    continue;
+                }
+                return Err(Error::InvalidArgument(format!("conflicting query parameter '{key}'")).into());
+            }
+        }
+        if !output.is_empty() {
+            output.push('&');
+        }
+        output.push_str(pair);
+        prev = Some((key, value));
+    }
+    Ok(output)
+}
+
+fn resolve_content_sha256(headers: &mut HeaderMap, is_query_auth: bool) -> Result<Cow<'static, str>> {
+    let mut values = headers.get_all("x-oss-content-sha256").iter();
+    let Some(first) = values.next() else {
+        if !is_query_auth {
+            headers.insert("x-oss-content-sha256", HeaderValue::from_static(UNSIGNED_PAYLOAD));
+        }
+        return Ok(Cow::Borrowed(UNSIGNED_PAYLOAD));
+    };
+    if values.next().is_some() {
+        return Err(Error::InvalidArgument(
+            "x-oss-content-sha256 header must not have multiple values".into(),
+        )
+        .into());
+    }
+    let raw = first.to_str()?;
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(Error::InvalidArgument("x-oss-content-sha256 header must not be empty".into()).into());
+    }
+    let normalized = trimmed.to_owned();
+    if trimmed.len() != raw.len() {
+        headers.insert("x-oss-content-sha256", HeaderValue::from_str(&normalized)?);
+    }
+    Ok(Cow::Owned(normalized))
+}
+
 fn set_signing_headers(
     headers: &mut HeaderMap,
     credentials: &Credentials,
@@ -151,7 +250,6 @@ fn set_signing_headers(
     headers.insert("x-sdk-client", HeaderValue::from_static(SDK_CLIENT));
     headers.insert("x-oss-date", iso_date.parse()?);
     headers.insert(DATE, HTTP_DATE.timestamp_to_string(&datetime)?.parse()?);
-    headers.insert("x-oss-content-sha256", HeaderValue::from_static(UNSIGNED_PAYLOAD));
     if let Some(token) = &credentials.security_token {
         headers.insert("x-oss-security-token", token.parse()?);
     }
@@ -580,5 +678,233 @@ mod tests {
         // Signature fields must still be present
         assert!(query.contains("x-oss-signature="));
         assert!(query.contains("x-oss-credential=STS.test-sts-ak"));
+    }
+
+    #[test]
+    fn header_auth_preserves_caller_content_sha256_in_signature() {
+        let credentials = Credentials::new("ak", "sk");
+        let ts: Timestamp = "2024-01-02T03:04:05Z".parse().unwrap();
+
+        let sign = |sha: Option<&'static str>| {
+            let mut request = build_test_request("https://example.oss-cn-hangzhou.aliyuncs.com/key");
+            if let Some(sha) = sha {
+                request
+                    .headers_mut()
+                    .insert("x-oss-content-sha256", HeaderValue::from_static(sha));
+            }
+            let context = SignContext::<()> {
+                region: "cn-hangzhou",
+                product: "oss",
+                canonical_uri: "/test-bucket/key",
+                query: None,
+                additional_headers: HashSet::new(),
+            };
+            auth_to(&credentials, &mut request, context, None, ts).unwrap();
+            (
+                request
+                    .headers()
+                    .get("x-oss-content-sha256")
+                    .unwrap()
+                    .to_str()
+                    .unwrap()
+                    .to_string(),
+                request
+                    .headers()
+                    .get(AUTHORIZATION)
+                    .unwrap()
+                    .to_str()
+                    .unwrap()
+                    .to_string(),
+            )
+        };
+
+        let empty_sha = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+        let (default_hash, default_auth) = sign(None);
+        let (custom_hash, custom_auth) = sign(Some(empty_sha));
+        let (padded_hash, padded_auth) = sign(Some("  e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  "));
+        assert_eq!(default_hash, UNSIGNED_PAYLOAD);
+        assert_eq!(custom_hash, empty_sha);
+        assert_eq!(padded_hash, empty_sha);
+        assert_eq!(padded_auth, custom_auth);
+        assert_ne!(default_auth, custom_auth);
+
+        // Empty or whitespace-only x-oss-content-sha256 is rejected.
+        for bad_sha in ["", "   "] {
+            let mut request = build_test_request("https://example.oss-cn-hangzhou.aliyuncs.com/key");
+            request
+                .headers_mut()
+                .insert("x-oss-content-sha256", HeaderValue::from_str(bad_sha).unwrap());
+            let context = SignContext::<()> {
+                region: "cn-hangzhou",
+                product: "oss",
+                canonical_uri: "/test-bucket/key",
+                query: None,
+                additional_headers: HashSet::new(),
+            };
+            let err = auth_to(&credentials, &mut request, context, None, ts)
+                .unwrap_err()
+                .downcast::<Error>()
+                .unwrap();
+            assert!(matches!(err, Error::InvalidArgument(_)), "bad_sha={bad_sha:?}");
+        }
+
+        // Duplicate x-oss-content-sha256 headers are rejected so payload and canonical headers cannot diverge.
+        let mut request = build_test_request("https://example.oss-cn-hangzhou.aliyuncs.com/key");
+        request
+            .headers_mut()
+            .append("x-oss-content-sha256", HeaderValue::from_static(empty_sha));
+        request
+            .headers_mut()
+            .append("x-oss-content-sha256", HeaderValue::from_static(UNSIGNED_PAYLOAD));
+        let context = SignContext::<()> {
+            region: "cn-hangzhou",
+            product: "oss",
+            canonical_uri: "/test-bucket/key",
+            query: None,
+            additional_headers: HashSet::new(),
+        };
+        let err = auth_to(&credentials, &mut request, context, None, ts)
+            .unwrap_err()
+            .downcast::<Error>()
+            .unwrap();
+        assert!(matches!(err, Error::InvalidArgument(_)));
+    }
+
+    #[test]
+    fn presign_deduplicates_identical_query_keys_and_rejects_conflicts() {
+        #[derive(Serialize)]
+        struct Params {
+            #[serde(rename = "versionId")]
+            version_id: &'static str,
+        }
+
+        let credentials = Credentials::new("ak", "sk");
+        let ts: Timestamp = "2024-01-02T03:04:05Z".parse().unwrap();
+
+        // Identical versionId on both sides deduplicates to a single query pair.
+        let mut req = build_test_request("https://example.test/key");
+        let options = QueryAuthOptions::builder()
+            .x_oss_expires(60)
+            .version_id("v1")
+            .build();
+        let params = Params { version_id: "v1" };
+        auth_to(
+            &credentials,
+            &mut req,
+            SignContext {
+                region: "cn-hangzhou",
+                product: "oss",
+                canonical_uri: "/bucket/key",
+                query: Some(&params),
+                additional_headers: HashSet::new(),
+            },
+            Some(options),
+            ts,
+        )
+        .unwrap();
+        let version_values: Vec<_> = req
+            .url()
+            .query_pairs()
+            .filter(|(k, _)| k == "versionId")
+            .map(|(_, v)| v.into_owned())
+            .collect();
+        assert_eq!(version_values, vec!["v1"]);
+
+        // Conflicting versionId values fail with InvalidArgument.
+        let mut req = build_test_request("https://example.test/key");
+        let options = QueryAuthOptions::builder()
+            .x_oss_expires(60)
+            .version_id("v2")
+            .build();
+        let err = auth_to(
+            &credentials,
+            &mut req,
+            SignContext {
+                region: "cn-hangzhou",
+                product: "oss",
+                canonical_uri: "/bucket/key",
+                query: Some(&params),
+                additional_headers: HashSet::new(),
+            },
+            Some(options),
+            ts,
+        )
+        .unwrap_err()
+        .downcast::<Error>()
+        .unwrap();
+        assert!(matches!(err, Error::InvalidArgument(_)));
+
+        // Reserved signer-managed parameters in additional_parameters are rejected,
+        // even when the signer would not otherwise emit them (e.g. no STS token or no additional headers).
+        for (key, value) in [
+            ("x-oss-signature", "forged"),
+            ("X-OSS-Signature", "forged"),
+            ("x-oss-security-token", "forged-token"),
+            ("x-oss-additional-headers", "host"),
+            ("x-oss-expires", "9999"),
+            ("x-oss-date", "20240102T030405Z"),
+        ] {
+            let mut req = build_test_request("https://example.test/key");
+            let options = QueryAuthOptions::builder()
+                .x_oss_expires(60)
+                .additional_parameter(key, value)
+                .build();
+            let err = auth_to(
+                &credentials,
+                &mut req,
+                SignContext::<()> {
+                    region: "cn-hangzhou",
+                    product: "oss",
+                    canonical_uri: "/bucket/key",
+                    query: None,
+                    additional_headers: HashSet::new(),
+                },
+                Some(options),
+                ts,
+            )
+            .unwrap_err()
+            .downcast::<Error>()
+            .unwrap();
+            assert!(matches!(err, Error::InvalidArgument(_)), "key={key}");
+        }
+
+        // Empty versionId on QueryAuthOptions or additional_parameters is rejected
+        // (both standalone and when paired with a non-empty operation query versionId).
+        for (query, options) in [
+            (
+                None,
+                QueryAuthOptions::builder().x_oss_expires(60).version_id("").build(),
+            ),
+            (
+                Some(&params),
+                QueryAuthOptions::builder().x_oss_expires(60).version_id("").build(),
+            ),
+            (
+                None,
+                QueryAuthOptions::builder()
+                    .x_oss_expires(60)
+                    .additional_parameter("versionId", "")
+                    .build(),
+            ),
+        ] {
+            let mut req = build_test_request("https://example.test/key");
+            let err = auth_to(
+                &credentials,
+                &mut req,
+                SignContext {
+                    region: "cn-hangzhou",
+                    product: "oss",
+                    canonical_uri: "/bucket/key",
+                    query,
+                    additional_headers: HashSet::new(),
+                },
+                Some(options),
+                ts,
+            )
+            .unwrap_err()
+            .downcast::<Error>()
+            .unwrap();
+            assert!(matches!(err, Error::InvalidArgument(_)));
+        }
     }
 }

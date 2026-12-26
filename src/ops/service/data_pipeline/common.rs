@@ -43,11 +43,20 @@ pub struct DataPipelineNameParams {
 }
 
 impl DataPipelineNameParams {
-    pub(crate) fn new(action: &'static str, data_pipeline_name: impl Into<String>) -> Self {
-        Self {
+    pub(crate) fn try_new(
+        action: &'static str,
+        data_pipeline_name: impl Into<String>,
+    ) -> crate::Result<Self> {
+        let data_pipeline_name = data_pipeline_name.into();
+        if data_pipeline_name.is_empty() {
+            return Err(crate::Error::InvalidArgument(
+                "data_pipeline_name must not be empty".into(),
+            ));
+        }
+        Ok(Self {
             data_pipeline: OnlyKeyField,
             action,
-            data_pipeline_name: data_pipeline_name.into(),
-        }
+            data_pipeline_name,
+        })
     }
 }

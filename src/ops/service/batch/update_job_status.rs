@@ -13,7 +13,7 @@ use http::Method;
 use super::{RequestedJobStatus, UpdateJobStatusParams, UpdateJobStatusResult};
 use crate::body::NoneBody;
 use crate::error::{Error, Result};
-use crate::response::BodyResponseProcessor;
+use crate::response::XmlResponseProcessor;
 use crate::{Client, OperationScope, Ops, Prepared, Request};
 
 /// The `UpdateJobStatus` operation.
@@ -26,7 +26,7 @@ pub struct UpdateJobStatus {
 impl Ops for UpdateJobStatus {
     const SCOPE: OperationScope = OperationScope::Service;
 
-    type Response = BodyResponseProcessor<UpdateJobStatusResult>;
+    type Response = XmlResponseProcessor<UpdateJobStatusResult>;
     type Body = NoneBody;
     type Query = UpdateJobStatusParams;
 
@@ -104,6 +104,18 @@ mod tests {
             batch_job_id: "job-id".to_string(),
             requested_job_status: RequestedJobStatus::Ready,
             status_update_reason: Some(String::new()),
+        }
+        .prepare()
+        .unwrap_err();
+        assert!(matches!(error, Error::InvalidArgument(_)));
+    }
+
+    #[test]
+    fn prepare_rejects_empty_batch_job_id() {
+        let error = UpdateJobStatus {
+            batch_job_id: String::new(),
+            requested_job_status: RequestedJobStatus::Ready,
+            status_update_reason: None,
         }
         .prepare()
         .unwrap_err();

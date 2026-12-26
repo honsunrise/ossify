@@ -122,6 +122,10 @@ pub struct OverwriteConfiguration {
     pub rules: Vec<OverwriteRule>,
 }
 
+impl crate::response::XmlRoot for OverwriteConfiguration {
+    const ROOT_TAG: &'static str = "OverwriteConfiguration";
+}
+
 impl OverwriteConfiguration {
     pub fn new(rules: Vec<OverwriteRule>) -> Self {
         Self { rules }

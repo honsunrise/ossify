@@ -22,7 +22,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 ///
 /// The public OSS OpenAPI schema and Java SDK v2 both accept both values; the
 /// `COMPLIANCE`-only wording in some help pages is incomplete.
-#[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize)]
 pub enum ObjectRetentionMode {
     /// Governance mode. Privileged callers can bypass or shorten it.
     #[serde(rename = "GOVERNANCE")]
@@ -31,6 +31,11 @@ pub enum ObjectRetentionMode {
     #[serde(rename = "COMPLIANCE")]
     Compliance,
 }
+
+crate::impl_string_enum_deserialize!(ObjectRetentionMode {
+    "GOVERNANCE" => Governance,
+    "COMPLIANCE" => Compliance,
+});
 
 impl ObjectRetentionMode {
     /// Wire representation used by OSS.
@@ -115,6 +120,10 @@ impl Retention {
                 .as_deref()
                 .is_some_and(|date| !date.trim().is_empty())
     }
+}
+
+impl crate::response::XmlRoot for Retention {
+    const ROOT_TAG: &'static str = "Retention";
 }
 
 #[cfg(test)]

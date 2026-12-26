@@ -33,46 +33,50 @@ use serde_with::skip_serializing_none;
 use crate::Client;
 use crate::error::Result;
 use crate::ops::tables::EncryptionConfiguration;
-use crate::response::{BodyResponseProcessor, EmptyResponseProcessor};
+use crate::response::{EmptyResponseProcessor, JsonResponseProcessor};
 
 /// The maintenance type accepted by
 /// [`TableBucketOperations::put_table_bucket_maintenance_configuration`].
 pub const ICEBERG_UNREFERENCED_FILE_REMOVAL: &str = "icebergUnreferencedFileRemoval";
 
-/// Summary information returned by `GetTableBucket` and `ListTableBuckets`.
-///
-/// Wire fields: `arn`, `createdAt`, `name`, `ownerAccountId`,
-/// `tableBucketId`, `type`.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct TableBucketSummary {
-    /// Table Bucket ARN, for example
-    /// `acs:osstables:cn-hangzhou:1234567890:bucket/my-table-bucket`.
-    pub arn: String,
-    /// Creation time in ISO 8601 format.
-    pub created_at: String,
-    /// Table Bucket name.
-    pub name: String,
-    /// Alibaba Cloud account ID of the owner.
-    pub owner_account_id: String,
-    /// Stable Table Bucket identifier (UUID).
-    pub table_bucket_id: String,
-    /// Bucket type, for example `customer` or `oss`.
-    #[serde(rename = "type")]
-    pub bucket_type: String,
+crate::map_only_json_struct! {
+    /// Summary information returned by `GetTableBucket` and `ListTableBuckets`.
+    ///
+    /// Wire fields: `arn`, `createdAt`, `name`, `ownerAccountId`,
+    /// `tableBucketId`, `type`.
+    #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+    #[serde(rename_all = "camelCase")]
+    pub struct TableBucketSummary {
+        /// Table Bucket ARN, for example
+        /// `acs:osstables:cn-hangzhou:1234567890:bucket/my-table-bucket`.
+        pub arn: String,
+        /// Creation time in ISO 8601 format.
+        pub created_at: String,
+        /// Table Bucket name.
+        pub name: String,
+        /// Alibaba Cloud account ID of the owner.
+        pub owner_account_id: String,
+        /// Stable Table Bucket identifier (UUID).
+        pub table_bucket_id: String,
+        /// Bucket type, for example `customer` or `oss`.
+        #[serde(rename = "type")]
+        pub bucket_type: String,
+    }
 }
 
-/// Request body of `CreateTableBucket`.
-#[skip_serializing_none]
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CreateTableBucketParams {
-    /// Table Bucket name. 3-32 characters, lowercase letters, digits and
-    /// hyphens only; must not begin or end with a hyphen or use the `oss`,
-    /// `acs`, `aliyun`, `alibaba` or `aws` prefixes.
-    pub name: String,
-    /// Optional default server-side encryption configuration.
-    pub encryption_configuration: Option<EncryptionConfiguration>,
+crate::map_only_json_struct! {
+    /// Request body of `CreateTableBucket`.
+    #[skip_serializing_none]
+    #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+    #[serde(rename_all = "camelCase")]
+    pub struct CreateTableBucketParams {
+        /// Table Bucket name. 3-32 characters, lowercase letters, digits and
+        /// hyphens only; must not begin or end with a hyphen or use the `oss`,
+        /// `acs`, `aliyun`, `alibaba` or `aws` prefixes.
+        pub name: String,
+        /// Optional default server-side encryption configuration.
+        pub encryption_configuration: Option<EncryptionConfiguration>,
+    }
 }
 
 impl CreateTableBucketParams {
@@ -91,11 +95,13 @@ impl CreateTableBucketParams {
     }
 }
 
-/// Response body of `CreateTableBucket`.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct CreateTableBucketResult {
-    /// ARN of the created Table Bucket.
-    pub arn: String,
+crate::map_only_json_struct! {
+    /// Response body of `CreateTableBucket`.
+    #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+    pub struct CreateTableBucketResult {
+        /// ARN of the created Table Bucket.
+        pub arn: String,
+    }
 }
 
 /// Query parameters of `ListTableBuckets`.
@@ -137,116 +143,134 @@ impl ListTableBucketsParams {
     }
 }
 
-/// Response body of `ListTableBuckets`.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ListTableBucketsResult {
-    /// Buckets in the current page.
-    #[serde(default)]
-    pub table_buckets: Vec<TableBucketSummary>,
-    /// Token for the next page; absent when the listing is complete.
-    pub continuation_token: Option<String>,
+crate::map_only_json_struct! {
+    /// Response body of `ListTableBuckets`.
+    #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+    #[serde(rename_all = "camelCase")]
+    pub struct ListTableBucketsResult {
+        /// Buckets in the current page.
+        #[serde(deserialize_with = "crate::response::deserialize_null_default")]
+        pub table_buckets: Vec<TableBucketSummary>,
+        /// Token for the next page; absent when the listing is complete.
+        pub continuation_token: Option<String>,
+    }
 }
 
-/// Response body of `GetTableBucketEncryption`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct GetTableBucketEncryptionResult {
-    /// Encryption configured for new tables in the Table Bucket.
-    pub encryption_configuration: EncryptionConfiguration,
+crate::map_only_json_struct! {
+    /// Response body of `GetTableBucketEncryption`.
+    #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+    #[serde(rename_all = "camelCase")]
+    pub struct GetTableBucketEncryptionResult {
+        /// Encryption configured for new tables in the Table Bucket.
+        pub encryption_configuration: EncryptionConfiguration,
+    }
 }
 
-/// Response body of `GetTableBucketPolicy`.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct GetTableBucketPolicyResult {
-    /// IAM-policy JSON document.
-    pub resource_policy: String,
+crate::map_only_json_struct! {
+    /// Response body of `GetTableBucketPolicy`.
+    #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+    #[serde(rename_all = "camelCase")]
+    pub struct GetTableBucketPolicyResult {
+        /// IAM-policy JSON document.
+        pub resource_policy: String,
+    }
 }
 
-/// Maintenance value accepted by `PutTableBucketMaintenanceConfiguration`
-/// and returned inside `configuration` by
-/// `GetTableBucketMaintenanceConfiguration`.
-///
-/// Wire shape:
-/// ```json
-/// {
-///   "status": "enabled",
-///   "settings": {
-///     "icebergUnreferencedFileRemoval": {
-///       "unreferencedDays": 5,
-///       "nonCurrentDays": 15
-///     }
-///   }
-/// }
-/// ```
-#[skip_serializing_none]
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct TableBucketMaintenanceValue {
-    /// `enabled` or `disabled`.
-    pub status: String,
-    /// Type-specific settings. Absent when the maintenance type has no
-    /// settings.
-    pub settings: Option<TableBucketMaintenanceSettings>,
+crate::map_only_json_struct! {
+    /// Maintenance value accepted by `PutTableBucketMaintenanceConfiguration`
+    /// and returned inside `configuration` by
+    /// `GetTableBucketMaintenanceConfiguration`.
+    ///
+    /// Wire shape:
+    /// ```json
+    /// {
+    ///   "status": "enabled",
+    ///   "settings": {
+    ///     "icebergUnreferencedFileRemoval": {
+    ///       "unreferencedDays": 5,
+    ///       "nonCurrentDays": 15
+    ///     }
+    ///   }
+    /// }
+    /// ```
+    #[skip_serializing_none]
+    #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+    #[serde(rename_all = "camelCase")]
+    pub struct TableBucketMaintenanceValue {
+        /// `enabled` or `disabled`.
+        pub status: String,
+        /// Type-specific settings. Absent when the maintenance type has no
+        /// settings.
+        pub settings: Option<TableBucketMaintenanceSettings>,
+    }
 }
 
-/// The `settings` container of a maintenance value.
-#[skip_serializing_none]
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct TableBucketMaintenanceSettings {
-    /// Iceberg unreferenced-file removal settings.
-    pub iceberg_unreferenced_file_removal: Option<TableBucketIcebergUnreferencedFileRemovalSettings>,
+crate::map_only_json_struct! {
+    /// The `settings` container of a maintenance value.
+    #[skip_serializing_none]
+    #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+    #[serde(rename_all = "camelCase")]
+    pub struct TableBucketMaintenanceSettings {
+        /// Iceberg unreferenced-file removal settings.
+        pub iceberg_unreferenced_file_removal: Option<TableBucketIcebergUnreferencedFileRemovalSettings>,
+    }
 }
 
-/// Parameters of the `icebergUnreferencedFileRemoval` maintenance type.
-#[skip_serializing_none]
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct TableBucketIcebergUnreferencedFileRemovalSettings {
-    /// Number of days after which unreferenced files are removed.
-    pub unreferenced_days: Option<u32>,
-    /// Number of days after which non-current file versions are removed.
-    pub non_current_days: Option<u32>,
+crate::map_only_json_struct! {
+    /// Parameters of the `icebergUnreferencedFileRemoval` maintenance type.
+    #[skip_serializing_none]
+    #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+    #[serde(rename_all = "camelCase")]
+    pub struct TableBucketIcebergUnreferencedFileRemovalSettings {
+        /// Number of days after which unreferenced files are removed.
+        pub unreferenced_days: Option<u32>,
+        /// Number of days after which non-current file versions are removed.
+        pub non_current_days: Option<u32>,
+    }
 }
 
-/// The `configuration` object returned by
-/// `GetTableBucketMaintenanceConfiguration`.
-///
-/// Note the extra nesting required by the wire protocol: `configuration`
-/// contains an `icebergUnreferencedFileRemoval` value whose `settings` again
-/// contains an `icebergUnreferencedFileRemoval` object.
-#[skip_serializing_none]
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct TableBucketMaintenanceConfiguration {
-    /// Per-maintenance-type configuration.
-    pub iceberg_unreferenced_file_removal: Option<TableBucketMaintenanceValue>,
+crate::map_only_json_struct! {
+    /// The `configuration` object returned by
+    /// `GetTableBucketMaintenanceConfiguration`.
+    ///
+    /// Note the extra nesting required by the wire protocol: `configuration`
+    /// contains an `icebergUnreferencedFileRemoval` value whose `settings` again
+    /// contains an `icebergUnreferencedFileRemoval` object.
+    #[skip_serializing_none]
+    #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+    #[serde(rename_all = "camelCase")]
+    pub struct TableBucketMaintenanceConfiguration {
+        /// Per-maintenance-type configuration.
+        pub iceberg_unreferenced_file_removal: Option<TableBucketMaintenanceValue>,
+    }
 }
 
-/// Response body of `GetTableBucketMaintenanceConfiguration`.
-#[skip_serializing_none]
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct GetTableBucketMaintenanceConfigurationResult {
-    /// ARN of the queried Table Bucket.
-    #[serde(rename = "tableBucketARN")]
-    pub table_bucket_arn: String,
-    /// Maintenance configuration.
-    #[serde(default)]
-    pub configuration: TableBucketMaintenanceConfiguration,
+crate::map_only_json_struct! {
+    /// Response body of `GetTableBucketMaintenanceConfiguration`.
+    #[skip_serializing_none]
+    #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+    #[serde(rename_all = "camelCase")]
+    pub struct GetTableBucketMaintenanceConfigurationResult {
+        /// ARN of the queried Table Bucket.
+        #[serde(rename = "tableBucketARN")]
+        pub table_bucket_arn: String,
+        /// Maintenance configuration.
+        #[serde(default)]
+        pub configuration: TableBucketMaintenanceConfiguration,
+    }
 }
 
-/// Root request/response document of the Table Bucket logging APIs.
-///
-/// Serializes to `{"BucketLoggingStatus":{...}}`. Use the [`Default`] value to
-/// disable logging: it serializes to `{"BucketLoggingStatus":{}}`.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct TableBucketLoggingStatus {
-    /// The `BucketLoggingStatus` container.
-    #[serde(rename = "BucketLoggingStatus")]
-    pub bucket_logging_status: TableBucketLoggingConfiguration,
+crate::map_only_json_struct! {
+    /// Root request/response document of the Table Bucket logging APIs.
+    ///
+    /// Serializes to `{"BucketLoggingStatus":{...}}`. Use the [`Default`] value to
+    /// disable logging: it serializes to `{"BucketLoggingStatus":{}}`.
+    #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+    pub struct TableBucketLoggingStatus {
+        /// The `BucketLoggingStatus` container.
+        #[serde(rename = "BucketLoggingStatus")]
+        pub bucket_logging_status: TableBucketLoggingConfiguration,
+    }
 }
 
 impl TableBucketLoggingStatus {
@@ -265,51 +289,57 @@ impl TableBucketLoggingStatus {
     }
 }
 
-/// Contents of the `BucketLoggingStatus` object.
-#[skip_serializing_none]
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct TableBucketLoggingConfiguration {
-    /// Log delivery configuration. `None` means logging is disabled.
-    #[serde(
-        rename = "LoggingEnabled",
-        default,
-        deserialize_with = "deserialize_logging_enabled"
-    )]
-    pub logging_enabled: Option<TableBucketLoggingEnabled>,
+crate::map_only_json_struct! {
+    /// Contents of the `BucketLoggingStatus` object.
+    #[skip_serializing_none]
+    #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+    pub struct TableBucketLoggingConfiguration {
+        /// Log delivery configuration. `None` means logging is disabled.
+        #[serde(
+            rename = "LoggingEnabled",
+            default,
+            deserialize_with = "deserialize_logging_enabled"
+        )]
+        pub logging_enabled: Option<TableBucketLoggingEnabled>,
+    }
 }
 
-/// The `LoggingEnabled` object.
-///
-/// For `GetTableBucketLogging`, the service returns an empty object when
-/// logging has never been enabled; that empty object is decoded as `None` by
-/// [`TableBucketLoggingConfiguration::logging_enabled`]. When enabling logging
-/// with `PutTableBucketLogging`, `target_bucket` is required by the service.
-#[skip_serializing_none]
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "PascalCase")]
-pub struct TableBucketLoggingEnabled {
-    /// Destination bucket. Must be an ordinary OSS bucket in the same account
-    /// and region; HNS buckets and the Table Bucket itself are rejected.
-    pub target_bucket: Option<String>,
-    /// Prefix of generated log object names. Must not start with `/` or `\`.
-    pub target_prefix: Option<String>,
-    /// Optional suffix configuration.
-    pub target_suffix: Option<TableBucketLoggingTargetSuffix>,
-    /// Whether to emit a success marker object.
-    pub push_success_marker: Option<bool>,
-    /// Log delivery role. When non-empty it must be a valid role identifier.
-    pub logging_role: Option<String>,
-    /// Log object naming format: `Flat`, `DateBucket` or `BucketDate`.
-    pub object_key_format: Option<String>,
+crate::map_only_json_struct! {
+    /// The `LoggingEnabled` object.
+    ///
+    /// For `GetTableBucketLogging`, the service returns an empty object when
+    /// logging has never been enabled; that empty object is decoded as `None` by
+    /// [`TableBucketLoggingConfiguration::logging_enabled`]. When enabling logging
+    /// with `PutTableBucketLogging`, `target_bucket` is required by the service.
+    #[skip_serializing_none]
+    #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+    #[serde(rename_all = "PascalCase")]
+    pub struct TableBucketLoggingEnabled {
+        /// Destination bucket. Must be an ordinary OSS bucket in the same account
+        /// and region; HNS buckets and the Table Bucket itself are rejected.
+        pub target_bucket: Option<String>,
+        /// Prefix of generated log object names. Must not start with `/` or `\`.
+        pub target_prefix: Option<String>,
+        /// Optional suffix configuration.
+        pub target_suffix: Option<TableBucketLoggingTargetSuffix>,
+        /// Whether to emit a success marker object.
+        pub push_success_marker: Option<bool>,
+        /// Log delivery role. When non-empty it must be a valid role identifier.
+        pub logging_role: Option<String>,
+        /// Log object naming format: `Flat`, `DateBucket` or `BucketDate`.
+        pub object_key_format: Option<String>,
+    }
 }
 
-/// The `TargetSuffix` object of a logging configuration.
-#[skip_serializing_none]
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "PascalCase")]
-pub struct TableBucketLoggingTargetSuffix {
-    /// Whether to append a random part to log object names.
-    pub use_random_part: Option<bool>,
+crate::map_only_json_struct! {
+    /// The `TargetSuffix` object of a logging configuration.
+    #[skip_serializing_none]
+    #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+    #[serde(rename_all = "PascalCase")]
+    pub struct TableBucketLoggingTargetSuffix {
+        /// Whether to append a random part to log object names.
+        pub use_random_part: Option<bool>,
+    }
 }
 
 impl TableBucketLoggingEnabled {
@@ -534,7 +564,7 @@ pub trait TableBucketOperations {
 
 impl TableBucketOperations for Client {
     async fn create_table_bucket(&self, params: CreateTableBucketParams) -> Result<CreateTableBucketResult> {
-        super::send::<BodyResponseProcessor<CreateTableBucketResult>, (), _>(
+        super::send::<JsonResponseProcessor<CreateTableBucketResult>, (), _>(
             self,
             Method::PUT,
             None,
@@ -546,7 +576,7 @@ impl TableBucketOperations for Client {
     }
 
     async fn get_table_bucket(&self, table_bucket_arn: &str) -> Result<TableBucketSummary> {
-        super::send::<BodyResponseProcessor<TableBucketSummary>, (), ()>(
+        super::send::<JsonResponseProcessor<TableBucketSummary>, (), ()>(
             self,
             Method::GET,
             Some(table_bucket_arn),
@@ -562,7 +592,7 @@ impl TableBucketOperations for Client {
         params: Option<ListTableBucketsParams>,
     ) -> Result<ListTableBucketsResult> {
         let params = params.unwrap_or_default();
-        super::send::<BodyResponseProcessor<ListTableBucketsResult>, _, ()>(
+        super::send::<JsonResponseProcessor<ListTableBucketsResult>, _, ()>(
             self,
             Method::GET,
             None,
@@ -608,7 +638,7 @@ impl TableBucketOperations for Client {
         &self,
         table_bucket_arn: &str,
     ) -> Result<GetTableBucketEncryptionResult> {
-        super::send::<BodyResponseProcessor<GetTableBucketEncryptionResult>, (), ()>(
+        super::send::<JsonResponseProcessor<GetTableBucketEncryptionResult>, (), ()>(
             self,
             Method::GET,
             Some(table_bucket_arn),
@@ -651,7 +681,7 @@ impl TableBucketOperations for Client {
     }
 
     async fn get_table_bucket_policy(&self, table_bucket_arn: &str) -> Result<GetTableBucketPolicyResult> {
-        super::send::<BodyResponseProcessor<GetTableBucketPolicyResult>, (), ()>(
+        super::send::<JsonResponseProcessor<GetTableBucketPolicyResult>, (), ()>(
             self,
             Method::GET,
             Some(table_bucket_arn),
@@ -696,7 +726,7 @@ impl TableBucketOperations for Client {
         &self,
         table_bucket_arn: &str,
     ) -> Result<GetTableBucketMaintenanceConfigurationResult> {
-        super::send::<BodyResponseProcessor<GetTableBucketMaintenanceConfigurationResult>, (), ()>(
+        super::send::<JsonResponseProcessor<GetTableBucketMaintenanceConfigurationResult>, (), ()>(
             self,
             Method::GET,
             Some(table_bucket_arn),
@@ -724,7 +754,7 @@ impl TableBucketOperations for Client {
     }
 
     async fn get_table_bucket_logging(&self, table_bucket_arn: &str) -> Result<TableBucketLoggingStatus> {
-        super::send::<BodyResponseProcessor<TableBucketLoggingStatus>, (), ()>(
+        super::send::<JsonResponseProcessor<TableBucketLoggingStatus>, (), ()>(
             self,
             Method::GET,
             Some(table_bucket_arn),

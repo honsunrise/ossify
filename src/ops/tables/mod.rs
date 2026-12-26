@@ -26,17 +26,32 @@ use crate::utils::encoded_path;
 use crate::{Client, Error, ResponseProcessor, Result, UrlStyle};
 
 /// Encryption settings used by table buckets and tables.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EncryptionConfiguration {
     pub sse_algorithm: String,
-    #[serde(
-        rename = "kmsKeyArn",
-        alias = "kmsKeyARN",
-        default,
-        skip_serializing_if = "Option::is_none"
-    )]
+    #[serde(rename = "kmsKeyArn", skip_serializing_if = "Option::is_none")]
     pub kms_key_arn: Option<String>,
+}
+
+impl<'de> Deserialize<'de> for EncryptionConfiguration {
+    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Wire {
+            sse_algorithm: String,
+            #[serde(rename = "kmsKeyArn", alias = "kmsKeyARN", default)]
+            kms_key_arn: Option<String>,
+        }
+        let wire = Wire::deserialize(crate::response::MapOnlyStructDeserializer(deserializer))?;
+        Ok(Self {
+            sse_algorithm: wire.sse_algorithm,
+            kms_key_arn: wire.kms_key_arn,
+        })
+    }
 }
 
 fn bucket_identity<'a>(arn: &'a str, region: &str) -> Result<(&'a str, &'a str)> {
@@ -70,6 +85,9 @@ fn prepare(
     };
     let mut path = String::new();
     for segment in segments {
+        if segment.is_empty() {
+            return Err(Error::InvalidArgument("OSS Tables path segment must not be empty".into()));
+        }
         path.push('/');
         path.push_str(&percent_encode(segment));
         canonical.push('/');
@@ -160,6 +178,14 @@ mod tests {
             )
             .is_err()
         );
+        assert!(matches!(
+            prepare(&client, Method::DELETE, Some(arn), &["tables", arn, "prod", ""]),
+            Err(Error::InvalidArgument(_))
+        ));
+        assert!(matches!(
+            prepare(&client, Method::DELETE, Some(arn), &["namespaces", arn, ""]),
+            Err(Error::InvalidArgument(_))
+        ));
     }
 
     // Reference signatures from the Aliyun Go SDK v2 v1.6.1, with the same date and headers.

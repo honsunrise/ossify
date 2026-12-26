@@ -52,6 +52,10 @@ pub struct VersioningConfiguration {
     pub status: Option<VersioningStatus>,
 }
 
+impl crate::response::XmlRoot for VersioningConfiguration {
+    const ROOT_TAG: &'static str = "VersioningConfiguration";
+}
+
 impl VersioningConfiguration {
     pub fn new(status: VersioningStatus) -> Self {
         Self { status: Some(status) }

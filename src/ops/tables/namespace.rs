@@ -14,45 +14,49 @@
 use std::future::Future;
 
 use http::Method;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use serde_with::skip_serializing_none;
 
 use crate::Client;
 use crate::error::Result;
-use crate::response::{BodyResponseProcessor, EmptyResponseProcessor};
+use crate::response::{EmptyResponseProcessor, JsonResponseProcessor};
 
-/// Summary information returned by `GetNamespace` and `ListNamespaces`.
-///
-/// Wire fields: `namespace`, `namespaceId`, `tableBucketId`,
-/// `ownerAccountId`, `createdAt`, `createdBy`.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct NamespaceSummary {
-    /// Namespace path. OSS Tables currently supports a single element.
-    #[serde(default)]
-    pub namespace: Vec<String>,
-    /// Stable Namespace identifier (UUID).
-    pub namespace_id: String,
-    /// Identifier of the Table Bucket that contains this namespace.
-    pub table_bucket_id: String,
-    /// Alibaba Cloud account ID of the owner.
-    pub owner_account_id: String,
-    /// Creation time in ISO 8601 format.
-    pub created_at: String,
-    /// Alibaba Cloud account ID of the creator.
-    pub created_by: String,
+crate::map_only_json_struct! {
+    /// Summary information returned by `GetNamespace` and `ListNamespaces`.
+    ///
+    /// Wire fields: `namespace`, `namespaceId`, `tableBucketId`,
+    /// `ownerAccountId`, `createdAt`, `createdBy`.
+    #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+    #[serde(rename_all = "camelCase")]
+    pub struct NamespaceSummary {
+        /// Namespace path. OSS Tables currently supports a single element.
+        #[serde(default)]
+        pub namespace: Vec<String>,
+        /// Stable Namespace identifier (UUID).
+        pub namespace_id: String,
+        /// Identifier of the Table Bucket that contains this namespace.
+        pub table_bucket_id: String,
+        /// Alibaba Cloud account ID of the owner.
+        pub owner_account_id: String,
+        /// Creation time in ISO 8601 format.
+        pub created_at: String,
+        /// Alibaba Cloud account ID of the creator.
+        pub created_by: String,
+    }
 }
 
-/// Response body of `CreateNamespace`.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CreateNamespaceResult {
-    /// Namespace path that was created.
-    #[serde(default)]
-    pub namespace: Vec<String>,
-    /// ARN of the containing Table Bucket. The wire field capitalizes `ARN`.
-    #[serde(rename = "tableBucketARN")]
-    pub table_bucket_arn: String,
+crate::map_only_json_struct! {
+    /// Response body of `CreateNamespace`.
+    #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+    #[serde(rename_all = "camelCase")]
+    pub struct CreateNamespaceResult {
+        /// Namespace path that was created.
+        #[serde(default)]
+        pub namespace: Vec<String>,
+        /// ARN of the containing Table Bucket. The wire field capitalizes `ARN`.
+        #[serde(rename = "tableBucketARN")]
+        pub table_bucket_arn: String,
+    }
 }
 
 /// Query parameters of `ListNamespaces`.
@@ -94,15 +98,17 @@ impl ListNamespacesParams {
     }
 }
 
-/// Response body of `ListNamespaces`.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ListNamespacesResult {
-    /// Namespaces in the current page.
-    #[serde(default)]
-    pub namespaces: Vec<NamespaceSummary>,
-    /// Token for the next page; absent when the listing is complete.
-    pub continuation_token: Option<String>,
+crate::map_only_json_struct! {
+    /// Response body of `ListNamespaces`.
+    #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+    #[serde(rename_all = "camelCase")]
+    pub struct ListNamespacesResult {
+        /// Namespaces in the current page.
+        #[serde(deserialize_with = "crate::response::deserialize_null_default")]
+        pub namespaces: Vec<NamespaceSummary>,
+        /// Token for the next page; absent when the listing is complete.
+        pub continuation_token: Option<String>,
+    }
 }
 
 #[derive(Serialize)]
@@ -171,7 +177,7 @@ impl NamespaceOperations for Client {
         namespace: Vec<String>,
     ) -> Result<CreateNamespaceResult> {
         let body = CreateNamespaceBody { namespace };
-        super::send::<BodyResponseProcessor<CreateNamespaceResult>, (), _>(
+        super::send::<JsonResponseProcessor<CreateNamespaceResult>, (), _>(
             self,
             Method::PUT,
             Some(table_bucket_arn),
@@ -183,7 +189,7 @@ impl NamespaceOperations for Client {
     }
 
     async fn get_namespace(&self, table_bucket_arn: &str, namespace: &str) -> Result<NamespaceSummary> {
-        super::send::<BodyResponseProcessor<NamespaceSummary>, (), ()>(
+        super::send::<JsonResponseProcessor<NamespaceSummary>, (), ()>(
             self,
             Method::GET,
             Some(table_bucket_arn),
@@ -200,7 +206,7 @@ impl NamespaceOperations for Client {
         params: Option<ListNamespacesParams>,
     ) -> Result<ListNamespacesResult> {
         let params = params.unwrap_or_default();
-        super::send::<BodyResponseProcessor<ListNamespacesResult>, _, ()>(
+        super::send::<JsonResponseProcessor<ListNamespacesResult>, _, ()>(
             self,
             Method::GET,
             Some(table_bucket_arn),

@@ -14,7 +14,7 @@ use super::query_vectors::VectorFilter;
 use crate::body::JSONBody;
 use crate::error::Result;
 use crate::ops::common::Vector;
-use crate::response::BodyResponseProcessor;
+use crate::response::JsonResponseProcessor;
 use crate::ser::OnlyKeyField;
 use crate::{Client, OperationScope, Ops, Prepared, Request};
 
@@ -106,12 +106,30 @@ impl ListVectorsRequest {
     }
 }
 
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Default)]
 pub struct ListVectorsResult {
-    #[serde(rename = "nextToken")]
     pub next_token: Option<String>,
-    #[serde(default)]
     pub vectors: Vec<Vector>,
+}
+
+impl<'de> Deserialize<'de> for ListVectorsResult {
+    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        #[derive(Deserialize)]
+        struct Wire {
+            #[serde(rename = "nextToken")]
+            next_token: Option<String>,
+            #[serde(deserialize_with = "crate::response::deserialize_null_default")]
+            vectors: Vec<Vector>,
+        }
+        let wire = Wire::deserialize(crate::response::MapOnlyStructDeserializer(deserializer))?;
+        Ok(Self {
+            next_token: wire.next_token,
+            vectors: wire.vectors,
+        })
+    }
 }
 
 pub struct ListVectors {
@@ -121,7 +139,7 @@ pub struct ListVectors {
 impl Ops for ListVectors {
     const SCOPE: OperationScope = OperationScope::VectorBucket;
 
-    type Response = BodyResponseProcessor<ListVectorsResult>;
+    type Response = JsonResponseProcessor<ListVectorsResult>;
     type Body = JSONBody<ListVectorsRequest>;
     type Query = ListVectorsParams;
 

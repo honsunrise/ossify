@@ -193,6 +193,7 @@ impl Ops for GetObject {
     type Query = GetObjectParams;
 
     fn prepare(self) -> Result<Prepared<GetObjectParams>> {
+        crate::ops::object::validate_optional_version_id(self.params.version_id.as_deref())?;
         Ok(Prepared {
             method: Method::GET,
             key: Some(self.object_key),
@@ -353,5 +354,20 @@ impl GetObjectRequestBuilder {
         };
 
         (self.params, options)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn empty_version_id_is_rejected_on_prepare() {
+        let ops = GetObject {
+            object_key: "file.txt".into(),
+            params: GetObjectParams::new().version_id(""),
+            options: GetObjectOptions::default(),
+        };
+        assert!(matches!(ops.prepare(), Err(crate::Error::InvalidArgument(_))));
     }
 }

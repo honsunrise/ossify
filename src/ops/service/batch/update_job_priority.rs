@@ -13,7 +13,7 @@ use http::Method;
 use super::{UpdateJobPriorityParams, UpdateJobPriorityResult};
 use crate::body::NoneBody;
 use crate::error::{Error, Result};
-use crate::response::BodyResponseProcessor;
+use crate::response::XmlResponseProcessor;
 use crate::{Client, OperationScope, Ops, Prepared, Request};
 
 /// The `UpdateJobPriority` operation.
@@ -25,7 +25,7 @@ pub struct UpdateJobPriority {
 impl Ops for UpdateJobPriority {
     const SCOPE: OperationScope = OperationScope::Service;
 
-    type Response = BodyResponseProcessor<UpdateJobPriorityResult>;
+    type Response = XmlResponseProcessor<UpdateJobPriorityResult>;
     type Body = NoneBody;
     type Query = UpdateJobPriorityParams;
 
@@ -93,6 +93,17 @@ mod tests {
         let error = UpdateJobPriority {
             batch_job_id: "job-id".to_string(),
             target_priority: i32::MAX as u32 + 1,
+        }
+        .prepare()
+        .unwrap_err();
+        assert!(matches!(error, Error::InvalidArgument(_)));
+    }
+
+    #[test]
+    fn prepare_rejects_empty_batch_job_id() {
+        let error = UpdateJobPriority {
+            batch_job_id: String::new(),
+            target_priority: 10,
         }
         .prepare()
         .unwrap_err();

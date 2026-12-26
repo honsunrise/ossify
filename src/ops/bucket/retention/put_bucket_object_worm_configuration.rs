@@ -182,4 +182,50 @@ mod tests {
         let err = PutBucketObjectWormConfiguration { config }.prepare().unwrap_err();
         assert!(matches!(err, Error::InvalidArgument(_)));
     }
+
+    #[test]
+    fn prepare_enforces_days_and_years_bounds() {
+        for config in [
+            ObjectWormConfiguration::with_default_retention(DefaultRetention::days(
+                ObjectRetentionMode::Compliance,
+                1,
+            )),
+            ObjectWormConfiguration::with_default_retention(DefaultRetention::days(
+                ObjectRetentionMode::Compliance,
+                36_500,
+            )),
+            ObjectWormConfiguration::with_default_retention(DefaultRetention::years(
+                ObjectRetentionMode::Governance,
+                1,
+            )),
+            ObjectWormConfiguration::with_default_retention(DefaultRetention::years(
+                ObjectRetentionMode::Governance,
+                100,
+            )),
+        ] {
+            assert!(PutBucketObjectWormConfiguration { config }.prepare().is_ok());
+        }
+
+        for config in [
+            ObjectWormConfiguration::with_default_retention(DefaultRetention::days(
+                ObjectRetentionMode::Compliance,
+                0,
+            )),
+            ObjectWormConfiguration::with_default_retention(DefaultRetention::days(
+                ObjectRetentionMode::Compliance,
+                36_501,
+            )),
+            ObjectWormConfiguration::with_default_retention(DefaultRetention::years(
+                ObjectRetentionMode::Governance,
+                0,
+            )),
+            ObjectWormConfiguration::with_default_retention(DefaultRetention::years(
+                ObjectRetentionMode::Governance,
+                101,
+            )),
+        ] {
+            let err = PutBucketObjectWormConfiguration { config }.prepare().unwrap_err();
+            assert!(matches!(err, Error::InvalidArgument(_)));
+        }
+    }
 }

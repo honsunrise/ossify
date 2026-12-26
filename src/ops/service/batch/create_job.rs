@@ -13,7 +13,7 @@ use http::Method;
 use super::{CreateJobParams, CreateJobRequest, CreateJobResult};
 use crate::body::XMLBody;
 use crate::error::{Error, Result};
-use crate::response::BodyResponseProcessor;
+use crate::response::XmlResponseProcessor;
 use crate::{Client, OperationScope, Ops, Prepared, Request};
 
 /// The `CreateJob` operation.
@@ -24,7 +24,7 @@ pub struct CreateJob {
 impl Ops for CreateJob {
     const SCOPE: OperationScope = OperationScope::Service;
 
-    type Response = BodyResponseProcessor<CreateJobResult>;
+    type Response = XmlResponseProcessor<CreateJobResult>;
     type Body = XMLBody<CreateJobRequest>;
     type Query = CreateJobParams;
 
@@ -106,5 +106,22 @@ mod tests {
         assert_eq!(prepared.method, Method::POST);
         assert_eq!(crate::ser::to_string(prepared.query.as_ref().unwrap()).unwrap(), "batchJob");
         assert!(prepared.body.is_some());
+    }
+
+    #[tokio::test]
+    async fn response_processor_rejects_mismatched_batch_xml_root() {
+        use http::header::CONTENT_TYPE;
+        use http::{Response, StatusCode};
+
+        use crate::response::ResponseProcessor;
+
+        let wrong: reqwest::Response = Response::builder()
+            .status(StatusCode::OK)
+            .header(CONTENT_TYPE, "application/xml")
+            .body("<UpdateJobStatusResult><JobId>existing-job</JobId><Status>Cancelled</Status></UpdateJobStatusResult>")
+            .unwrap()
+            .into();
+        let err = <CreateJob as Ops>::Response::from_response(wrong).await.unwrap_err();
+        assert!(matches!(err, crate::Error::Other(_)), "unexpected error: {err:?}");
     }
 }

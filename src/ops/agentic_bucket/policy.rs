@@ -15,7 +15,7 @@ use bytes::Bytes;
 use http::Method;
 use serde::Serialize;
 
-use crate::body::{BytesBody, NoneBody};
+use crate::body::{ChecksummedBytesBody, NoneBody};
 use crate::error::Result;
 use crate::response::{BinaryResponseProcessor, EmptyResponseProcessor};
 use crate::ser::OnlyKeyField;
@@ -36,7 +36,7 @@ pub struct PutAgenticBucketPolicy {
 
 impl Ops for PutAgenticBucketPolicy {
     type Response = EmptyResponseProcessor;
-    type Body = BytesBody;
+    type Body = ChecksummedBytesBody;
     type Query = AgenticBucketPolicyParams;
 
     fn prepare(self) -> Result<Prepared<AgenticBucketPolicyParams, (Bytes, &'static str)>> {

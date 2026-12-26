@@ -1,5 +1,46 @@
 #![doc = include_str!("../README.md")]
 
+macro_rules! impl_string_enum_deserialize {
+    (
+        $ty:ident {
+            $($wire:literal => $variant:ident),+ $(,)?
+        }
+        other => $other:ident
+    ) => {
+        impl<'de> ::serde::Deserialize<'de> for $ty {
+            fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+            where
+                D: ::serde::Deserializer<'de>,
+            {
+                let value = String::deserialize(deserializer)?;
+                Ok(match value.as_str() {
+                    $($wire => Self::$variant,)+
+                    _ => Self::$other(value),
+                })
+            }
+        }
+    };
+    (
+        $ty:ident {
+            $($wire:literal => $variant:ident),+ $(,)?
+        }
+    ) => {
+        impl<'de> ::serde::Deserialize<'de> for $ty {
+            fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+            where
+                D: ::serde::Deserializer<'de>,
+            {
+                let value = String::deserialize(deserializer)?;
+                match value.as_str() {
+                    $($wire => Ok(Self::$variant),)+
+                    other => Err(::serde::de::Error::unknown_variant(other, &[$($wire),+])),
+                }
+            }
+        }
+    };
+}
+pub(crate) use impl_string_enum_deserialize;
+
 pub mod body;
 mod credential;
 pub mod credentials;
@@ -164,7 +205,13 @@ impl Client {
             body,
         } = ops.prepare()?;
 
-        let (mut request, canonical_uri) = self.object_request(P::SCOPE, method, key.as_deref(), public)?;
+        let (mut request, canonical_uri) = self.object_request_with_defaults(
+            P::SCOPE,
+            method,
+            key.as_deref(),
+            public,
+            query_auth_options.is_none(),
+        )?;
         // Fill the headers if any
         if let Some(extra_headers) = extra_headers {
             request.headers_mut().extend(extra_headers);
@@ -197,7 +244,7 @@ impl Client {
     ) -> Result<()> {
         let credentials = self.credentials_provider.get_credentials().await?;
         credential::auth_to(&credentials, request, context, options, jiff::Timestamp::now())
-            .map_err(Error::from)
+            .map_err(|err| err.downcast::<Error>().unwrap_or_else(Error::Unexpected))
     }
 
     async fn execute<R: ResponseProcessor>(&self, request: reqwest::Request) -> Result<R::Output> {
@@ -555,7 +602,10 @@ mod tests {
                 .build()
                 .unwrap();
             let server = tokio::spawn(async move {
-                let (mut stream, _) = listener.accept().await.unwrap();
+                let (mut stream, _) = tokio::time::timeout(Duration::from_secs(5), listener.accept())
+                    .await
+                    .expect("mock server accept timed out")
+                    .unwrap();
                 let mut request = tokio::io::BufReader::new(&mut stream);
                 let mut line = Vec::new();
                 loop {
@@ -568,7 +618,10 @@ mod tests {
                 stream.write_all(response.as_bytes()).await.unwrap();
             });
             let result = client.delete_object("test-key", None).await;
-            server.await.unwrap();
+            tokio::time::timeout(Duration::from_secs(5), server)
+                .await
+                .expect("mock server task timed out")
+                .unwrap();
             if status.is_success() {
                 result.unwrap();
             } else {
@@ -594,5 +647,75 @@ mod tests {
         assert!(
             matches!(result, Err(Error::Unexpected(error)) if error.is::<http::header::InvalidHeaderValue>())
         );
+    }
+
+    #[tokio::test]
+    async fn presign_excludes_client_default_headers_while_direct_request_signs_them() {
+        use http::header::{HeaderName, HeaderValue};
+
+        use crate::ops::object::base::{GetObjectOperations, GetObjectParams};
+
+        let mut defaults = HeaderMap::new();
+        defaults.insert(HeaderName::from_static("x-oss-meta-tenant"), HeaderValue::from_static("acme"));
+
+        let plain = Client::builder()
+            .endpoint("https://example.test")
+            .region("cn-hangzhou")
+            .bucket("test-bucket")
+            .access_key_id("test-ak")
+            .access_key_secret("test-sk")
+            .build()
+            .unwrap();
+        let with_defaults = Client::builder()
+            .endpoint("https://example.test")
+            .region("cn-hangzhou")
+            .bucket("test-bucket")
+            .default_headers(defaults)
+            .access_key_id("test-ak")
+            .access_key_secret("test-sk")
+            .build()
+            .unwrap();
+
+        // Direct request includes and signs client default_headers.
+        let direct = with_defaults.prepare_request(TestOps, false, None).await.unwrap();
+        assert_eq!(direct.headers().get("x-oss-meta-tenant").unwrap(), "acme");
+
+        // Presign omits client default_headers so URL-only callers remain valid.
+        let presign_req = with_defaults
+            .prepare_request(TestOps, false, Some(QueryAuthOptions::builder().x_oss_expires(60).build()))
+            .await
+            .unwrap();
+        assert!(!presign_req.headers().contains_key("x-oss-meta-tenant"));
+
+        // Presign also rejects conflicting versionId between GetObjectParams and QueryAuthOptions.
+        let conflict = plain
+            .presign_get_object(
+                "item",
+                false,
+                GetObjectParams::new().version_id("v1"),
+                None,
+                QueryAuthOptions::builder().x_oss_expires(60).version_id("v2").build(),
+            )
+            .await
+            .unwrap_err();
+        assert!(matches!(conflict, Error::InvalidArgument(_)));
+
+        let deduped = plain
+            .presign_get_object(
+                "item",
+                false,
+                GetObjectParams::new().version_id("v1"),
+                None,
+                QueryAuthOptions::builder().x_oss_expires(60).version_id("v1").build(),
+            )
+            .await
+            .unwrap();
+        let parsed = Url::parse(&deduped).unwrap();
+        let version_ids: Vec<_> = parsed
+            .query_pairs()
+            .filter(|(k, _)| k == "versionId")
+            .map(|(_, v)| v.into_owned())
+            .collect();
+        assert_eq!(version_ids, vec!["v1"]);
     }
 }

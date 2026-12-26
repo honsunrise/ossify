@@ -26,7 +26,7 @@ pub use super::put_vector_bucket_logging::VectorBucketLoggingStatus;
 use crate::body::NoneBody;
 use crate::error::Result;
 use crate::ops::bucket::logging::GetBucketLoggingParams;
-use crate::response::BodyResponseProcessor;
+use crate::response::JsonResponseProcessor;
 use crate::{Client, OperationScope, Ops, Prepared, Request};
 
 /// The `GetBucketLogging` operation for a vector bucket.
@@ -35,7 +35,7 @@ pub struct GetVectorBucketLogging;
 impl Ops for GetVectorBucketLogging {
     const SCOPE: OperationScope = OperationScope::VectorBucket;
 
-    type Response = BodyResponseProcessor<VectorBucketLoggingStatus>;
+    type Response = JsonResponseProcessor<VectorBucketLoggingStatus>;
     type Body = NoneBody;
     type Query = GetBucketLoggingParams;
 

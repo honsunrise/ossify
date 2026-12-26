@@ -55,6 +55,13 @@ impl DescribeJobParams {
             batch_job_id: batch_job_id.into(),
         }
     }
+
+    pub(crate) fn validate(&self) -> std::result::Result<(), String> {
+        if self.batch_job_id.is_empty() {
+            return Err("DescribeJob batchJobId must not be empty".to_string());
+        }
+        Ok(())
+    }
 }
 
 /// Query parameters for [`ListJobs`](super::ListJobs).
@@ -95,6 +102,11 @@ impl ListJobsParams {
     }
 
     pub(crate) fn validate(&self) -> std::result::Result<(), String> {
+        if self.batch_job_statuses.as_deref() == Some("") {
+            return Err(
+                "ListJobs batchJobStatuses must not be empty; omit it to list all statuses".to_string(),
+            );
+        }
         if let Some(max_keys) = self.max_keys {
             if !(1..=1000).contains(&max_keys) {
                 return Err("ListJobs max-keys must be between 1 and 1000".to_string());
@@ -136,6 +148,9 @@ impl UpdateJobPriorityParams {
     }
 
     pub(crate) fn validate(&self) -> std::result::Result<(), String> {
+        if self.batch_job_id.is_empty() {
+            return Err("UpdateJobPriority batchJobId must not be empty".to_string());
+        }
         if self.target_priority > i32::MAX as u32 {
             return Err("UpdateJobPriority targetPriority must not exceed 2147483647".to_string());
         }
@@ -144,11 +159,16 @@ impl UpdateJobPriorityParams {
 }
 
 /// Status that `UpdateJobStatus` may request.
-#[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize)]
 pub enum RequestedJobStatus {
     Cancelled,
     Ready,
 }
+
+crate::impl_string_enum_deserialize!(RequestedJobStatus {
+    "Cancelled" => Cancelled,
+    "Ready" => Ready,
+});
 
 impl RequestedJobStatus {
     pub fn as_str(&self) -> &'static str {
@@ -196,6 +216,9 @@ impl UpdateJobStatusParams {
     }
 
     pub(crate) fn validate(&self) -> std::result::Result<(), String> {
+        if self.batch_job_id.is_empty() {
+            return Err("UpdateJobStatus batchJobId must not be empty".to_string());
+        }
         if let Some(reason) = &self.status_update_reason {
             let length = reason.chars().count();
             if !(1..=256).contains(&length) {
@@ -449,6 +472,10 @@ pub struct CreateJobResult {
     pub job_id: String,
 }
 
+impl crate::response::XmlRoot for CreateJobResult {
+    const ROOT_TAG: &'static str = "CreateJobResult";
+}
+
 /// `<JobFailure>` entry of `<FailureReasons>`.
 #[skip_serializing_none]
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -550,6 +577,10 @@ pub struct DescribeJobResult {
     pub job: BatchJob,
 }
 
+impl crate::response::XmlRoot for DescribeJobResult {
+    const ROOT_TAG: &'static str = "DescribeJobResult";
+}
+
 /// One job summary in a `ListJobs` response.
 #[skip_serializing_none]
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -567,13 +598,46 @@ pub struct BatchJobSummary {
     pub termination_date: Option<i64>,
 }
 
-#[derive(Deserialize, Default)]
-#[serde(rename_all = "PascalCase")]
+#[derive(Default)]
 struct ListJobsJobsWire {
-    #[serde(rename = "Job", default)]
     jobs: Vec<BatchJobSummary>,
-    #[serde(rename = "JobListDescriptor", default)]
-    descriptors: Vec<BatchJobSummary>,
+}
+
+impl<'de> Deserialize<'de> for ListJobsJobsWire {
+    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        struct JobsVisitor;
+
+        impl<'de> serde::de::Visitor<'de> for JobsVisitor {
+            type Value = ListJobsJobsWire;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("a <Jobs> element containing <Job> or <JobListDescriptor> entries")
+            }
+
+            fn visit_map<A>(self, mut map: A) -> std::result::Result<Self::Value, A::Error>
+            where
+                A: serde::de::MapAccess<'de>,
+            {
+                let mut jobs = Vec::new();
+                while let Some(key) = map.next_key::<String>()? {
+                    match key.as_str() {
+                        "Job" | "JobListDescriptor" => {
+                            jobs.push(map.next_value::<BatchJobSummary>()?);
+                        },
+                        _ => {
+                            let _ = map.next_value::<serde::de::IgnoredAny>()?;
+                        },
+                    }
+                }
+                Ok(ListJobsJobsWire { jobs })
+            }
+        }
+
+        deserializer.deserialize_map(JobsVisitor)
+    }
 }
 
 #[derive(Deserialize, Default)]
@@ -591,8 +655,12 @@ pub struct ListJobsResult {
     /// Token for the next page. Absent when this is the last page.
     pub next_token: Option<String>,
     /// Job summaries, decoded from either `<Job>` or `<JobListDescriptor>`
-    /// entries.
+    /// entries in wire order.
     pub jobs: Vec<BatchJobSummary>,
+}
+
+impl crate::response::XmlRoot for ListJobsResult {
+    const ROOT_TAG: &'static str = "ListJobsResult";
 }
 
 impl<'de> Deserialize<'de> for ListJobsResult {
@@ -601,12 +669,9 @@ impl<'de> Deserialize<'de> for ListJobsResult {
         D: Deserializer<'de>,
     {
         let wire = ListJobsResultWire::deserialize(deserializer)?;
-        let jobs_wire = wire.jobs.unwrap_or_default();
-        let mut jobs = jobs_wire.jobs;
-        jobs.extend(jobs_wire.descriptors);
         Ok(Self {
             next_token: wire.next_token.filter(|token| !token.is_empty()),
-            jobs,
+            jobs: wire.jobs.unwrap_or_default().jobs,
         })
     }
 }
@@ -620,6 +685,10 @@ pub struct UpdateJobPriorityResult {
     pub priority: u32,
 }
 
+impl crate::response::XmlRoot for UpdateJobPriorityResult {
+    const ROOT_TAG: &'static str = "UpdateJobPriorityResult";
+}
+
 /// Root `<UpdateJobStatusResult>` response.
 #[skip_serializing_none]
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -628,6 +697,10 @@ pub struct UpdateJobStatusResult {
     pub job_id: String,
     pub status: String,
     pub status_update_reason: Option<String>,
+}
+
+impl crate::response::XmlRoot for UpdateJobStatusResult {
+    const ROOT_TAG: &'static str = "UpdateJobStatusResult";
 }
 
 #[cfg(test)]
@@ -806,6 +879,17 @@ mod tests {
         let parsed: ListJobsResult = quick_xml::de::from_str(guide).unwrap();
         assert_eq!(parsed.jobs.len(), 1);
         assert_eq!(parsed.jobs[0].creation_time, Some(1761666548));
+
+        let mixed = r#"<ListJobsResult>
+  <Jobs>
+    <JobListDescriptor><JobId>newer</JobId><CreationTime>200</CreationTime></JobListDescriptor>
+    <Job><JobId>older</JobId><CreationTime>100</CreationTime></Job>
+    <JobListDescriptor><JobId>oldest</JobId><CreationTime>50</CreationTime></JobListDescriptor>
+  </Jobs>
+</ListJobsResult>"#;
+        let parsed: ListJobsResult = quick_xml::de::from_str(mixed).unwrap();
+        let ids: Vec<Option<&str>> = parsed.jobs.iter().map(|j| j.job_id.as_deref()).collect();
+        assert_eq!(ids, vec![Some("newer"), Some("older"), Some("oldest")]);
     }
 
     #[test]

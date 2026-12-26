@@ -32,20 +32,45 @@ use crate::{Client, OperationScope, Ops, Prepared, Request};
 
 /// Index mode. Fusion is currently the only value accepted by this
 /// operation.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum FusionIndexMode {
     #[default]
     Fusion,
 }
 
+crate::impl_string_enum_deserialize!(FusionIndexMode {
+    "fusion" => Fusion,
+});
+
 /// JSON body of [`PutVectorIndexFusion`].
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PutVectorIndexFusionRequest {
     pub index_name: String,
     pub mode: FusionIndexMode,
     pub schema_configuration: FusionSchemaConfiguration,
+}
+
+impl<'de> Deserialize<'de> for PutVectorIndexFusionRequest {
+    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Wire {
+            index_name: String,
+            mode: FusionIndexMode,
+            schema_configuration: FusionSchemaConfiguration,
+        }
+        let wire = Wire::deserialize(crate::response::MapOnlyStructDeserializer(deserializer))?;
+        Ok(Self {
+            index_name: wire.index_name,
+            mode: wire.mode,
+            schema_configuration: wire.schema_configuration,
+        })
+    }
 }
 
 impl PutVectorIndexFusionRequest {
