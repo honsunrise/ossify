@@ -187,7 +187,13 @@ mod tests {
 
         // Forbidden XML 1.0 characters (control chars outside TAB/LF/CR and U+FFFE/U+FFFF)
         // must be rejected locally before checksumming or sending.
-        for bad in ["logs/\0", "logs/\u{000B}", "logs/\u{000C}", "logs/\u{FFFE}", "logs/\u{FFFF}"] {
+        for bad in [
+            "logs/\0",
+            "logs/\u{000B}",
+            "logs/\u{000C}",
+            "logs/\u{FFFE}",
+            "logs/\u{FFFF}",
+        ] {
             let mut req = reqwest::Request::new(Method::PUT, "https://example.test/".parse().unwrap());
             let err = ChecksummedXmlBody::<SampleRule>::make_body(
                 SampleRule {
@@ -196,10 +202,7 @@ mod tests {
                 &mut req,
             )
             .unwrap_err();
-            assert!(
-                matches!(err, Error::InvalidArgument(_)),
-                "bad={bad:?}, err={err:?}"
-            );
+            assert!(matches!(err, Error::InvalidArgument(_)), "bad={bad:?}, err={err:?}");
 
             let mut req2 = reqwest::Request::new(Method::PUT, "https://example.test/".parse().unwrap());
             let err2 = XMLBody::<SampleRule>::make_body(
@@ -209,10 +212,7 @@ mod tests {
                 &mut req2,
             )
             .unwrap_err();
-            assert!(
-                matches!(err2, Error::InvalidArgument(_)),
-                "bad={bad:?}, err={err2:?}"
-            );
+            assert!(matches!(err2, Error::InvalidArgument(_)), "bad={bad:?}, err={err2:?}");
         }
     }
 }

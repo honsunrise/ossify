@@ -113,8 +113,8 @@ async fn streaming_form_upload_decodes_chunked_payload_with_file_last() -> Resul
         Ok(bytes::Bytes::from_static(b"chunk-two-")),
         Ok(bytes::Bytes::from_static(b"\xffchunk-three")),
     ];
-    let file =
-        PostObjectFile::stream(reqwest::Body::wrap_stream(futures::stream::iter(chunks))).file_name("stream.bin");
+    let file = PostObjectFile::stream(reqwest::Body::wrap_stream(futures::stream::iter(chunks)))
+        .file_name("stream.bin");
     let response = client(addr)?.post_object(fields, file).await?;
     assert_eq!(response.status(), StatusCode::CREATED);
     assert_eq!(response.text().await?, body);

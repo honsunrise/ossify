@@ -694,7 +694,10 @@ mod tests {
                 false,
                 GetObjectParams::new().version_id("v1"),
                 None,
-                QueryAuthOptions::builder().x_oss_expires(60).version_id("v2").build(),
+                QueryAuthOptions::builder()
+                    .x_oss_expires(60)
+                    .version_id("v2")
+                    .build(),
             )
             .await
             .unwrap_err();
@@ -706,7 +709,10 @@ mod tests {
                 false,
                 GetObjectParams::new().version_id("v1"),
                 None,
-                QueryAuthOptions::builder().x_oss_expires(60).version_id("v1").build(),
+                QueryAuthOptions::builder()
+                    .x_oss_expires(60)
+                    .version_id("v1")
+                    .build(),
             )
             .await
             .unwrap();

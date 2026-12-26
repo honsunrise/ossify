@@ -195,7 +195,9 @@ impl<'de> Deserialize<'de> for QueryVectorsResult {
             vectors: Vec<Vector>,
         }
         let wire = Wire::deserialize(crate::response::MapOnlyStructDeserializer(deserializer))?;
-        Ok(Self { vectors: wire.vectors })
+        Ok(Self {
+            vectors: wire.vectors,
+        })
     }
 }
 

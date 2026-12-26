@@ -368,15 +368,13 @@ fn fusion_mode_serializes_as_fusion() {
         )
         .is_err()
     );
-    let single: QueryVectorsFusionRequest = serde_json::from_str(
-        r#"{"indexName":"idx","knn":{"field":"embedding","queryVector":[0.25]}}"#,
-    )
-    .unwrap();
+    let single: QueryVectorsFusionRequest =
+        serde_json::from_str(r#"{"indexName":"idx","knn":{"field":"embedding","queryVector":[0.25]}}"#)
+            .unwrap();
     assert!(matches!(single.knn, Some(ossify::ops::vector_bucket::FusionKnnQueries::One(_))));
-    let multi: QueryVectorsFusionRequest = serde_json::from_str(
-        r#"{"indexName":"idx","knn":[{"field":"embedding","queryVector":[0.25]}]}"#,
-    )
-    .unwrap();
+    let multi: QueryVectorsFusionRequest =
+        serde_json::from_str(r#"{"indexName":"idx","knn":[{"field":"embedding","queryVector":[0.25]}]}"#)
+            .unwrap();
     assert!(matches!(multi.knn, Some(ossify::ops::vector_bucket::FusionKnnQueries::Many(_))));
 }
 
@@ -388,10 +386,8 @@ async fn query_vectors_fusion_rejects_200_error_envelopes_and_xml() -> Result<()
             .limit(2)
     };
 
-    let (addr, server) = start_server(json_response(
-        r#"{"Code":"InternalError","Message":"upstream failure"}"#,
-    ))
-    .await?;
+    let (addr, server) =
+        start_server(json_response(r#"{"Code":"InternalError","Message":"upstream failure"}"#)).await?;
     let client = test_client(addr)?;
     let err = client.query_vectors_fusion(make_req()).await.unwrap_err();
     let _ = server.await??;
@@ -402,10 +398,7 @@ async fn query_vectors_fusion_rejects_200_error_envelopes_and_xml() -> Result<()
     let client = test_client(addr)?;
     let err = client.query_vectors_fusion(make_req()).await.unwrap_err();
     let _ = server.await??;
-    assert!(
-        matches!(err, ossify::Error::InvalidContentType(_)),
-        "unexpected error: {err:?}"
-    );
+    assert!(matches!(err, ossify::Error::InvalidContentType(_)), "unexpected error: {err:?}");
 
     let (addr, server) = start_server(json_response(r#"{"vectors":[]}"#)).await?;
     let client = test_client(addr)?;
@@ -425,26 +418,18 @@ async fn query_vectors_fusion_rejects_200_error_envelopes_and_xml() -> Result<()
     let _ = server.await??;
     assert!(matches!(err, ossify::Error::Other(_)), "unexpected error: {err:?}");
 
-    let (addr, server) = start_server(json_response(
-        r#"{"vectors":[{"key":"doc-1","score":0.95}],"vectors":null}"#,
-    ))
-    .await?;
+    let (addr, server) =
+        start_server(json_response(r#"{"vectors":[{"key":"doc-1","score":0.95}],"vectors":null}"#)).await?;
     let client = test_client(addr)?;
     let err = client.query_vectors_fusion(make_req()).await.unwrap_err();
     let _ = server.await??;
-    assert!(
-        matches!(err, ossify::Error::InvalidJson(_)),
-        "unexpected error: {err:?}"
-    );
+    assert!(matches!(err, ossify::Error::InvalidJson(_)), "unexpected error: {err:?}");
 
     let (addr, server) = start_server(json_response(r#"{"vectors":[["doc-1",0.95,null]]}"#)).await?;
     let client = test_client(addr)?;
     let err = client.query_vectors_fusion(make_req()).await.unwrap_err();
     let _ = server.await??;
-    assert!(
-        matches!(err, ossify::Error::InvalidJson(_)),
-        "unexpected error: {err:?}"
-    );
+    assert!(matches!(err, ossify::Error::InvalidJson(_)), "unexpected error: {err:?}");
 
     let (addr, server) = start_server(json_response(
         r#"{"Code":"AccessDenied","Message":"denied","Code":null,"vectors":[]}"#,
@@ -467,17 +452,12 @@ async fn query_vectors_fusion_rejects_200_error_envelopes_and_xml() -> Result<()
         let client = test_client(addr)?;
         let err = client.query_vectors_fusion(make_req()).await.unwrap_err();
         let _ = server.await??;
-        assert!(
-            matches!(err, ossify::Error::InvalidJson(_)),
-            "overflow={overflow}, err={err:?}"
-        );
+        assert!(matches!(err, ossify::Error::InvalidJson(_)), "overflow={overflow}, err={err:?}");
     }
 
     // Missing and explicit null scores remain accepted.
-    let (addr, server) = start_server(json_response(
-        r#"{"vectors":[{"key":"doc-1"},{"key":"doc-2","score":null}]}"#,
-    ))
-    .await?;
+    let (addr, server) =
+        start_server(json_response(r#"{"vectors":[{"key":"doc-1"},{"key":"doc-2","score":null}]}"#)).await?;
     let client = test_client(addr)?;
     let parsed = client.query_vectors_fusion(make_req()).await?;
     let _ = server.await??;

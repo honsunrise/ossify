@@ -22,8 +22,8 @@ use std::future::Future;
 use std::marker::PhantomData;
 
 use http::Method;
-use serde::de::DeserializeOwned;
 use serde::Serialize;
+use serde::de::DeserializeOwned;
 use serde_with::skip_serializing_none;
 
 use crate::error::{Error, Result};
@@ -340,7 +340,10 @@ impl<'de> serde::Deserialize<'de> for LanceTaskParams {
             }
         }
 
-        serde::Deserializer::deserialize_map(crate::response::MapOnlyStructDeserializer(deserializer), Visitor)
+        serde::Deserializer::deserialize_map(
+            crate::response::MapOnlyStructDeserializer(deserializer),
+            Visitor,
+        )
     }
 }
 
@@ -966,9 +969,7 @@ impl LanceTableMaintenanceOperations for Client {
         let params = params.unwrap_or_default();
         if let Some(threshold) = params.materialize_deletions_threshold {
             if !threshold.is_finite() {
-                return Err(Error::InvalidArgument(
-                    "materialize_deletions_threshold must be finite".into(),
-                ));
+                return Err(Error::InvalidArgument("materialize_deletions_threshold must be finite".into()));
             }
         }
         let query = LanceDelimiterQuery { delimiter };

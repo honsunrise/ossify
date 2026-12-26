@@ -301,10 +301,7 @@ mod tests {
         let err = <PutObjectRetention as Ops>::Response::from_response(bad_version)
             .await
             .unwrap_err();
-        assert!(
-            matches!(err, Error::ConvertHeaderValue(_)),
-            "unexpected error: {err:?}"
-        );
+        assert!(matches!(err, Error::ConvertHeaderValue(_)), "unexpected error: {err:?}");
 
         let ok_without_version: reqwest::Response = Response::builder()
             .status(StatusCode::OK)

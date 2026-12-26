@@ -536,7 +536,8 @@ async fn put_bucket_overwrite_config_escapes_carriage_return_and_hashes_escaped_
 
 #[tokio::test]
 async fn get_bucket_overwrite_config_rejects_unexpected_xml_root_on_200() -> Result<()> {
-    let error_body = xml_response("<Error><Code>InternalError</Code><Message>proxy failure</Message></Error>");
+    let error_body =
+        xml_response("<Error><Code>InternalError</Code><Message>proxy failure</Message></Error>");
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let address = listener.local_addr()?.to_string();
     let client = test_client(&format!("http://{address}"), Some("examplebucket"))?;

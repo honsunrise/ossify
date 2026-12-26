@@ -56,9 +56,7 @@ impl Ops for PutDataPipelineConfiguration {
 
     fn prepare(self) -> Result<Prepared<PutDataPipelineConfigurationParams, DataPipelineConfiguration>> {
         if self.data_pipeline_name.is_empty() {
-            return Err(crate::Error::InvalidArgument(
-                "data_pipeline_name must not be empty".into(),
-            ));
+            return Err(crate::Error::InvalidArgument("data_pipeline_name must not be empty".into()));
         }
         if self.role.is_empty() {
             return Err(crate::Error::InvalidArgument("role must not be empty".into()));

@@ -104,7 +104,7 @@ impl ListJobsParams {
     pub(crate) fn validate(&self) -> std::result::Result<(), String> {
         if self.batch_job_statuses.as_deref() == Some("") {
             return Err(
-                "ListJobs batchJobStatuses must not be empty; omit it to list all statuses".to_string(),
+                "ListJobs batchJobStatuses must not be empty; omit it to list all statuses".to_string()
             );
         }
         if let Some(max_keys) = self.max_keys {

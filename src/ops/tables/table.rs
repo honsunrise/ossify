@@ -162,13 +162,11 @@ impl<'de> Deserialize<'de> for StrictJsonValue {
                 if crate::response::is_serde_json_number_map_access::<A>() {
                     let raw = map.next_value::<String>()?;
                     if map.next_key::<serde::de::IgnoredAny>()?.is_some() {
-                        return Err(serde::de::Error::custom(
-                            "malformed arbitrary-precision JSON number",
-                        ));
+                        return Err(serde::de::Error::custom("malformed arbitrary-precision JSON number"));
                     }
-                    let number = raw.parse::<serde_json::Number>().map_err(|_| {
-                        serde::de::Error::custom("malformed arbitrary-precision JSON number")
-                    })?;
+                    let number = raw
+                        .parse::<serde_json::Number>()
+                        .map_err(|_| serde::de::Error::custom("malformed arbitrary-precision JSON number"))?;
                     return Ok(StrictJsonValue(serde_json::Value::Number(number)));
                 }
                 if crate::response::is_serde_content_map_access::<A>()
@@ -186,8 +184,7 @@ impl<'de> Deserialize<'de> for StrictJsonValue {
                         })?;
                         return Ok(StrictJsonValue(serde_json::Value::Number(number)));
                     }
-                    if !first_key.is_ossify_stamped_literal
-                        && first_key.key == "$serde_json::private::Number"
+                    if !first_key.is_ossify_stamped_literal && first_key.key == "$serde_json::private::Number"
                     {
                         let StrictJsonValue(first_val) = map.next_value()?;
                         if let serde_json::Value::String(ref raw) = first_val
@@ -225,9 +222,7 @@ impl<'de> Deserialize<'de> for StrictJsonValue {
                             map.next_entry::<String, StrictJsonValue>()?
                         {
                             if entries.insert(key.clone(), val).is_some() {
-                                return Err(serde::de::Error::custom(format!(
-                                    "duplicate field `{key}`"
-                                )));
+                                return Err(serde::de::Error::custom(format!("duplicate field `{key}`")));
                             }
                         }
                         return Ok(StrictJsonValue(serde_json::Value::Object(entries)));
@@ -292,9 +287,7 @@ fn decode_iceberg_field_type_value<E: serde::de::Error>(
                 "Iceberg nested field type object must have a non-empty string `type` field",
             )),
         },
-        _ => Err(E::custom(
-            "expected Iceberg primitive type string or nested type object",
-        )),
+        _ => Err(E::custom("expected Iceberg primitive type string or nested type object")),
     }
 }
 
@@ -313,7 +306,9 @@ fn decode_iceberg_nested_type_object<E: serde::de::Error>(
 
     match kind.as_str() {
         "struct" => {
-            let fields_val = entries.remove("fields").ok_or_else(|| E::missing_field("fields"))?;
+            let fields_val = entries
+                .remove("fields")
+                .ok_or_else(|| E::missing_field("fields"))?;
             let serde_json::Value::Array(field_vals) = fields_val else {
                 return Err(E::invalid_type(
                     serde::de::Unexpected::Other("non-array struct fields"),
@@ -346,7 +341,9 @@ fn decode_iceberg_nested_type_object<E: serde::de::Error>(
             })
         },
         "map" => {
-            let key_id_val = entries.remove("key-id").ok_or_else(|| E::missing_field("key-id"))?;
+            let key_id_val = entries
+                .remove("key-id")
+                .ok_or_else(|| E::missing_field("key-id"))?;
             let key_val = entries.remove("key").ok_or_else(|| E::missing_field("key"))?;
             let value_id_val = entries
                 .remove("value-id")
@@ -906,7 +903,9 @@ impl<'de> Deserialize<'de> for TableMetadata {
             iceberg: Option<IcebergMetadata>,
         }
         let wire = Wire::deserialize(crate::response::MapOnlyStructDeserializer(deserializer))?;
-        Ok(Self { iceberg: wire.iceberg })
+        Ok(Self {
+            iceberg: wire.iceberg,
+        })
     }
 }
 
@@ -1534,9 +1533,7 @@ impl TableOperations for Client {
                 name,
             } => {
                 if namespace.is_empty() || name.is_empty() {
-                    return Err(Error::InvalidArgument(
-                        "namespace and table name must not be empty".into(),
-                    ));
+                    return Err(Error::InvalidArgument("namespace and table name must not be empty".into()));
                 }
                 GetTableQuery {
                     table_bucket_arn: Some(table_bucket_arn.as_str()),

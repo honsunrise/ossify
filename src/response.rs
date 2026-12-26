@@ -119,9 +119,9 @@ pub trait ResponseProcessor {
 
 pub(crate) fn ensure_no_content_framing(headers: &HeaderMap) -> Result<()> {
     for value in headers.get_all(CONTENT_LENGTH) {
-        let raw = value
-            .to_str()
-            .map_err(|_| Error::Other("invalid Content-Length header on 204 No Content response".to_string()))?;
+        let raw = value.to_str().map_err(|_| {
+            Error::Other("invalid Content-Length header on 204 No Content response".to_string())
+        })?;
         if raw.trim() != "0" {
             return Err(Error::Other(format!(
                 "contradictory Content-Length '{raw}' on 204 No Content response"
@@ -396,11 +396,7 @@ fn push_escaped_xml10_eols(slice: &[u8], out: &mut Vec<u8>, nel_repl: &[u8], ls_
             out.extend_from_slice(nel_repl);
             i += 2;
             chunk_start = i;
-        } else if slice[i] == 0xE2
-            && i + 2 < slice.len()
-            && slice[i + 1] == 0x80
-            && slice[i + 2] == 0xA8
-        {
+        } else if slice[i] == 0xE2 && i + 2 < slice.len() && slice[i + 1] == 0x80 && slice[i + 2] == 0xA8 {
             out.extend_from_slice(&slice[chunk_start..i]);
             out.extend_from_slice(ls_repl);
             i += 3;
@@ -597,9 +593,7 @@ fn validate_xml_decl(decl: &quick_xml::events::BytesDecl<'_>) -> Result<()> {
     let (version, rest) = parse_xml_decl_attr(rest, b"version")?;
     if version != b"1.0" {
         let version = String::from_utf8_lossy(version);
-        return Err(Error::Other(format!(
-            "unsupported XML declaration version: {version}"
-        )));
+        return Err(Error::Other(format!("unsupported XML declaration version: {version}")));
     }
 
     let (mut rest, mut ws) = consume_xml10_ws(rest);
@@ -612,9 +606,7 @@ fn validate_xml_decl(decl: &quick_xml::events::BytesDecl<'_>) -> Result<()> {
         let (encoding, next) = parse_xml_decl_attr(rest, b"encoding")?;
         if !encoding.eq_ignore_ascii_case(b"UTF-8") {
             let encoding = String::from_utf8_lossy(encoding);
-            return Err(Error::Other(format!(
-                "unsupported XML declaration encoding: {encoding}"
-            )));
+            return Err(Error::Other(format!("unsupported XML declaration encoding: {encoding}")));
         }
         (rest, ws) = consume_xml10_ws(next);
     }
@@ -633,9 +625,7 @@ fn validate_xml_decl(decl: &quick_xml::events::BytesDecl<'_>) -> Result<()> {
     }
 
     if !rest.is_empty() {
-        return Err(Error::Other(
-            "unexpected or misordered content in XML declaration".to_string(),
-        ));
+        return Err(Error::Other("unexpected or misordered content in XML declaration".to_string()));
     }
     Ok(())
 }
@@ -736,34 +726,26 @@ fn validate_xml_ref(body: &[u8]) -> Result<()> {
         u32::from_str_radix(hex, 16)
     } else {
         if num.is_empty() || !num.bytes().all(|b| b.is_ascii_digit()) {
-            return Err(Error::Other(format!(
-                "invalid XML decimal character reference: &{raw};"
-            )));
+            return Err(Error::Other(format!("invalid XML decimal character reference: &{raw};")));
         }
         num.parse::<u32>()
     }
     .map_err(|_| Error::Other(format!("out-of-range XML character reference: &{raw};")))?;
     if !char::from_u32(code).is_some_and(is_xml10_char) {
-        return Err(Error::Other(format!(
-            "forbidden XML 1.0 character reference U+{code:04X}"
-        )));
+        return Err(Error::Other(format!("forbidden XML 1.0 character reference U+{code:04X}")));
     }
     Ok(())
 }
 
 fn validate_xml_attr_refs(value: &[u8]) -> Result<()> {
     if value.contains(&b'<') {
-        return Err(Error::Other(
-            "forbidden '<' in XML attribute value".to_string(),
-        ));
+        return Err(Error::Other("forbidden '<' in XML attribute value".to_string()));
     }
     let mut i = 0;
     while let Some(pos) = value[i..].iter().position(|&b| b == b'&') {
         let start = i + pos + 1;
         let Some(end_rel) = value[start..].iter().position(|&b| b == b';') else {
-            return Err(Error::Other(
-                "unterminated reference in XML attribute value".to_string(),
-            ));
+            return Err(Error::Other("unterminated reference in XML attribute value".to_string()));
         };
         let end = start + end_rel;
         validate_xml_ref(&value[start..end])?;
@@ -781,17 +763,13 @@ fn validate_xml_attr_spacing(raw: &[u8]) -> Result<()> {
             return Ok(());
         }
         if need_ws && ws == 0 {
-            return Err(Error::Other(
-                "missing required whitespace between XML attributes".to_string(),
-            ));
+            return Err(Error::Other("missing required whitespace between XML attributes".to_string()));
         }
         let Some(eq_pos) = after_ws.iter().position(|&b| b == b'=') else {
             return Err(Error::Other("invalid XML attribute syntax".to_string()));
         };
         let (after_eq, _) = consume_xml10_ws(&after_ws[eq_pos + 1..]);
-        let Some((&quote, after_quote)) = after_eq
-            .split_first()
-            .filter(|(b, _)| matches!(b, b'"' | b'\''))
+        let Some((&quote, after_quote)) = after_eq.split_first().filter(|(b, _)| matches!(b, b'"' | b'\''))
         else {
             return Err(Error::Other("expected quoted XML attribute value".to_string()));
         };
@@ -814,10 +792,7 @@ const XSI_NS_URI: &str = "http://www.w3.org/2001/XMLSchema-instance";
 fn normalize_and_unescape_xml_attr(raw: &[u8]) -> Result<Cow<'_, str>> {
     let raw_str = std::str::from_utf8(raw)
         .map_err(|err| Error::Other(format!("invalid UTF-8 in XML attribute value: {err}")))?;
-    let normalized: Cow<'_, str> = if raw
-        .iter()
-        .any(|b| matches!(b, b'\r' | b'\n' | b'\t'))
-    {
+    let normalized: Cow<'_, str> = if raw.iter().any(|b| matches!(b, b'\r' | b'\n' | b'\t')) {
         let mut s = String::with_capacity(raw_str.len());
         let bytes = raw_str.as_bytes();
         let mut k = 0;
@@ -899,9 +874,7 @@ fn validate_xml_element_with_ns(
         } else if let Some(prefix) = key_str.strip_prefix("xmlns:") {
             let uri = normalize_and_unescape_xml_attr(attr.value.as_ref())?;
             if prefix == "xmlns" {
-                return Err(Error::Other(
-                    "reserved 'xmlns' prefix cannot be declared".to_string(),
-                ));
+                return Err(Error::Other("reserved 'xmlns' prefix cannot be declared".to_string()));
             }
             if uri.is_empty() {
                 return Err(Error::Other(format!(
@@ -920,9 +893,7 @@ fn validate_xml_element_with_ns(
                 ));
             }
             if uri == XMLNS_NS_URI {
-                return Err(Error::Other(
-                    "reserved 'xmlns' namespace URI cannot be bound".to_string(),
-                ));
+                return Err(Error::Other("reserved 'xmlns' namespace URI cannot be bound".to_string()));
             }
             frame.push((prefix.to_owned(), uri.into_owned()));
         } else {
@@ -954,9 +925,7 @@ fn validate_xml_element_with_ns(
                     )));
                 };
                 if seen_expanded.iter().any(|&(u, l)| u == uri && l == local) {
-                    return Err(Error::Other(format!(
-                        "duplicate expanded XML attribute '{{{uri}}}{local}'"
-                    )));
+                    return Err(Error::Other(format!("duplicate expanded XML attribute '{{{uri}}}{local}'")));
                 }
                 seen_expanded.push((uri, local));
             }
@@ -976,14 +945,10 @@ fn validate_xml_pi(pi: &[u8]) -> Result<()> {
     let target_str = std::str::from_utf8(target)
         .map_err(|err| Error::Other(format!("invalid UTF-8 in XML PI target: {err}")))?;
     if !is_valid_xml_ncname(target_str) {
-        return Err(Error::Other(format!(
-            "invalid XML processing instruction target: {target_str}"
-        )));
+        return Err(Error::Other(format!("invalid XML processing instruction target: {target_str}")));
     }
     if target_str.eq_ignore_ascii_case("xml") {
-        return Err(Error::Other(
-            "reserved 'xml' processing instruction target".to_string(),
-        ));
+        return Err(Error::Other("reserved 'xml' processing instruction target".to_string()));
     }
     Ok(())
 }
@@ -1033,9 +998,7 @@ fn parse_xml_pubid_literal(bytes: &[u8]) -> Result<&[u8]> {
         .copied()
         .all(|b| is_xml10_pubid_char(b) && (quote != b'\'' || b != b'\''))
     {
-        return Err(Error::Other(
-            "invalid character in DOCTYPE PUBLIC identifier".to_string(),
-        ));
+        return Err(Error::Other("invalid character in DOCTYPE PUBLIC identifier".to_string()));
     }
     Ok(&rest[end + 1..])
 }
@@ -1146,9 +1109,7 @@ fn validate_doctype_internal_subset(subset: &[u8]) -> Result<&[u8]> {
         }
         if subset[j..].starts_with(b"<?") {
             let Some(end) = find_bytes(&subset[j + 2..], b"?>") else {
-                return Err(Error::Other(
-                    "unterminated processing instruction in DOCTYPE".to_string(),
-                ));
+                return Err(Error::Other("unterminated processing instruction in DOCTYPE".to_string()));
             };
             validate_xml_pi(&subset[j + 2..j + 2 + end])?;
             j = j + 2 + end + 2;
@@ -1161,9 +1122,7 @@ fn validate_doctype_internal_subset(subset: &[u8]) -> Result<&[u8]> {
             "unsupported or invalid declaration in DOCTYPE internal subset".to_string(),
         ));
     }
-    Err(Error::Other(
-        "unterminated DOCTYPE internal subset".to_string(),
-    ))
+    Err(Error::Other("unterminated DOCTYPE internal subset".to_string()))
 }
 
 fn trim_http_ows(mut bytes: &[u8]) -> &[u8] {
@@ -1244,11 +1203,7 @@ fn decode_http_param_value(value: &[u8]) -> Option<Cow<'_, [u8]>> {
             _ => return None,
         }
     }
-    if closed {
-        Some(Cow::Owned(out))
-    } else {
-        None
-    }
+    if closed { Some(Cow::Owned(out)) } else { None }
 }
 
 #[derive(Copy, Clone, Eq, PartialEq)]
@@ -1321,9 +1276,7 @@ fn validate_utf8_content_type(raw: &http::HeaderValue, allowed_media_types: &[&s
 fn strip_single_utf8_bom(bytes: &[u8]) -> Result<&[u8]> {
     let stripped = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(bytes);
     if stripped.starts_with(&[0xEF, 0xBB, 0xBF]) {
-        return Err(Error::Other(
-            "unexpected repeated UTF-8 BOM in response".to_string(),
-        ));
+        return Err(Error::Other("unexpected repeated UTF-8 BOM in response".to_string()));
     }
     Ok(stripped)
 }
@@ -1357,9 +1310,7 @@ fn ensure_xml_document(bytes: &[u8], expected_root: Option<&str>) -> Result<()> 
     }
 
     if bytes.starts_with(&[0xEF, 0xBB, 0xBF]) {
-        return Err(Error::Other(
-            "unexpected repeated UTF-8 BOM in XML response".to_string(),
-        ));
+        return Err(Error::Other("unexpected repeated UTF-8 BOM in XML response".to_string()));
     }
     let mut reader = Reader::from_reader(bytes);
     reader.config_mut().check_comments = true;
@@ -1417,9 +1368,7 @@ fn ensure_xml_document(bytes: &[u8], expected_root: Option<&str>) -> Result<()> 
                 at_start = false;
             },
             (DocState::Prolog, Ok(Event::Decl(_))) => {
-                return Err(Error::Other(
-                    "misplaced or repeated XML declaration in prolog".to_string(),
-                ));
+                return Err(Error::Other("misplaced or repeated XML declaration in prolog".to_string()));
             },
             (DocState::Prolog, Ok(Event::DocType(_))) if !seen_doctype => {
                 let event_end = reader.buffer_position() as usize;
@@ -1465,9 +1414,7 @@ fn ensure_xml_document(bytes: &[u8], expected_root: Option<&str>) -> Result<()> 
                 };
             },
             (DocState::Element(_), Ok(Event::Decl(_)) | Ok(Event::DocType(_))) => {
-                return Err(Error::Other(
-                    "misplaced XML declaration inside root element".to_string(),
-                ));
+                return Err(Error::Other("misplaced XML declaration inside root element".to_string()));
             },
             (DocState::Element(_), Ok(Event::PI(pi))) => {
                 validate_xml_pi(pi.as_ref())?;
@@ -1477,9 +1424,7 @@ fn ensure_xml_document(bytes: &[u8], expected_root: Option<&str>) -> Result<()> 
             },
             (DocState::Element(_), Ok(Event::Text(t))) => {
                 if find_bytes(t.as_ref(), b"]]>").is_some() {
-                    return Err(Error::Other(
-                        "forbidden ']]>' sequence in XML character data".to_string(),
-                    ));
+                    return Err(Error::Other("forbidden ']]>' sequence in XML character data".to_string()));
                 }
             },
             (DocState::Element(_), Ok(Event::Eof)) => {
@@ -1521,11 +1466,7 @@ fn encode_xml_attr_value(s: &str, quote: u8) -> Vec<u8> {
     encoded
 }
 
-fn canonicalize_xml_ns_attr_value(
-    raw: &[u8],
-    quote: u8,
-    neutralize_xsi_uri: bool,
-) -> Option<Vec<u8>> {
+fn canonicalize_xml_ns_attr_value(raw: &[u8], quote: u8, neutralize_xsi_uri: bool) -> Option<Vec<u8>> {
     if !neutralize_xsi_uri && !raw.iter().any(|b| matches!(b, b'&' | b'\r' | b'\n' | b'\t')) {
         return None;
     }
@@ -1635,8 +1576,7 @@ fn canonicalize_validated_xml_attrs(bytes: &[u8]) -> CanonicalXml<'_> {
     let has_ws_chars = bytes.iter().any(|b| matches!(b, b'\r' | b'\n' | b'\t'));
     let has_amp = bytes.contains(&b'&');
     if !has_ws_chars
-        && (!has_xmlns
-            || (!has_amp && (!has_nil || find_bytes(bytes, b"XMLSchema-instance").is_none())))
+        && (!has_xmlns || (!has_amp && (!has_nil || find_bytes(bytes, b"XMLSchema-instance").is_none())))
     {
         return CanonicalXml {
             bytes: Cow::Borrowed(bytes),
@@ -1937,10 +1877,7 @@ impl<'de, E: serde::de::Error> Deserializer<'de> for XmlKeyDeserializer<E> {
         visitor.visit_string(self.key)
     }
 
-    fn deserialize_bool<V: Visitor<'de>>(
-        self,
-        visitor: V,
-    ) -> std::result::Result<V::Value, Self::Error> {
+    fn deserialize_bool<V: Visitor<'de>>(self, visitor: V) -> std::result::Result<V::Value, Self::Error> {
         match self.key.as_str() {
             "true" | "1" => visitor.visit_bool(true),
             "false" | "0" => visitor.visit_bool(false),
@@ -1961,10 +1898,7 @@ impl<'de, E: serde::de::Error> Deserializer<'de> for XmlKeyDeserializer<E> {
     xml_key_parse_num!(deserialize_f32, visit_f32, f32);
     xml_key_parse_num!(deserialize_f64, visit_f64, f64);
 
-    fn deserialize_unit<V: Visitor<'de>>(
-        self,
-        visitor: V,
-    ) -> std::result::Result<V::Value, Self::Error> {
+    fn deserialize_unit<V: Visitor<'de>>(self, visitor: V) -> std::result::Result<V::Value, Self::Error> {
         visitor.visit_unit()
     }
 
@@ -1976,10 +1910,7 @@ impl<'de, E: serde::de::Error> Deserializer<'de> for XmlKeyDeserializer<E> {
         visitor.visit_unit()
     }
 
-    fn deserialize_option<V: Visitor<'de>>(
-        self,
-        visitor: V,
-    ) -> std::result::Result<V::Value, Self::Error> {
+    fn deserialize_option<V: Visitor<'de>>(self, visitor: V) -> std::result::Result<V::Value, Self::Error> {
         if self.key.is_empty() {
             visitor.visit_none()
         } else {
@@ -2262,10 +2193,7 @@ where
         self.inner.visit_str(v)
     }
 
-    fn visit_borrowed_str<E: serde::de::Error>(
-        self,
-        v: &'de str,
-    ) -> std::result::Result<Self::Value, E> {
+    fn visit_borrowed_str<E: serde::de::Error>(self, v: &'de str) -> std::result::Result<Self::Value, E> {
         self.inner.visit_borrowed_str(v)
     }
 
@@ -2277,10 +2205,7 @@ where
         self.inner.visit_bytes(v)
     }
 
-    fn visit_borrowed_bytes<E: serde::de::Error>(
-        self,
-        v: &'de [u8],
-    ) -> std::result::Result<Self::Value, E> {
+    fn visit_borrowed_bytes<E: serde::de::Error>(self, v: &'de [u8]) -> std::result::Result<Self::Value, E> {
         self.inner.visit_borrowed_bytes(v)
     }
 
@@ -2292,10 +2217,7 @@ where
         self.inner.visit_none()
     }
 
-    fn visit_some<D: Deserializer<'de>>(
-        self,
-        deserializer: D,
-    ) -> std::result::Result<Self::Value, D::Error> {
+    fn visit_some<D: Deserializer<'de>>(self, deserializer: D) -> std::result::Result<Self::Value, D::Error> {
         self.inner.visit_some(SyntheticXmlnsFilterDeserializer {
             inner: deserializer,
             skip_key: self.skip_key,
@@ -2316,10 +2238,7 @@ where
         })
     }
 
-    fn visit_seq<A: serde::de::SeqAccess<'de>>(
-        self,
-        seq: A,
-    ) -> std::result::Result<Self::Value, A::Error> {
+    fn visit_seq<A: serde::de::SeqAccess<'de>>(self, seq: A) -> std::result::Result<Self::Value, A::Error> {
         self.inner.visit_seq(SyntheticXmlnsFilterSeqAccess {
             inner: seq,
             skip_key: self.skip_key,
@@ -2607,9 +2526,7 @@ fn ensure_json_not_error(json_str: &str, require_object_root: bool) -> Result<()
     skip_json_ws(bytes, &mut pos);
     if bytes.get(pos) != Some(&b'{') {
         return if require_object_root {
-            Err(Error::Other(
-                "unexpected non-object JSON response body".to_string(),
-            ))
+            Err(Error::Other("unexpected non-object JSON response body".to_string()))
         } else {
             Ok(())
         };
@@ -2647,7 +2564,9 @@ fn ensure_json_not_error(json_str: &str, require_object_root: bool) -> Result<()
         let val_json = &json_str[val_start..pos];
 
         let decoded_key: Option<std::borrow::Cow<'_, str>> = if key_json.contains('\\') {
-            serde_json::from_str::<String>(key_json).ok().map(std::borrow::Cow::Owned)
+            serde_json::from_str::<String>(key_json)
+                .ok()
+                .map(std::borrow::Cow::Owned)
         } else {
             Some(std::borrow::Cow::Borrowed(&key_json[1..key_json.len() - 1]))
         };
@@ -2708,8 +2627,7 @@ fn ensure_json_not_error(json_str: &str, require_object_root: bool) -> Result<()
         )));
     }
     if let Some(error_json) = lance_error_json.filter(|_| has_lance_detail) {
-        let error =
-            serde_json::from_str::<String>(error_json).unwrap_or_else(|_| error_json.to_owned());
+        let error = serde_json::from_str::<String>(error_json).unwrap_or_else(|_| error_json.to_owned());
         return Err(Error::Other(format!(
             "unexpected Lance error envelope in successful JSON response: {error}"
         )));
@@ -2775,10 +2693,7 @@ impl<'de> Deserialize<'de> for ProvenanceKey {
                 f.write_str("a JSON object key")
             }
 
-            fn visit_borrowed_str<E: de::Error>(
-                self,
-                v: &'de str,
-            ) -> std::result::Result<Self::Value, E> {
+            fn visit_borrowed_str<E: de::Error>(self, v: &'de str) -> std::result::Result<Self::Value, E> {
                 let num_tok = ossify_number_token();
                 let lit_tok = ossify_literal_token();
                 let is_num = std::ptr::eq(v.as_ptr(), num_tok.as_ptr()) && v.len() == num_tok.len();
@@ -2870,7 +2785,10 @@ struct RejectStampedNumberMapAccess<A> {
 
 impl<A> RejectStampedNumberMapAccess<A> {
     fn new(inner: A) -> Self {
-        Self { inner, checked: false }
+        Self {
+            inner,
+            checked: false,
+        }
     }
 }
 
@@ -2887,10 +2805,7 @@ impl<'de, A: MapAccess<'de>> MapAccess<'de> for RejectStampedNumberMapAccess<A> 
                 return Ok(None);
             };
             if first_key.is_ossify_stamped_number {
-                return Err(de::Error::invalid_type(
-                    Unexpected::Other("a JSON number"),
-                    &"a JSON object",
-                ));
+                return Err(de::Error::invalid_type(Unexpected::Other("a JSON number"), &"a JSON object"));
             }
             return seed
                 .deserialize(de::value::StringDeserializer::new(first_key.key))
@@ -3249,10 +3164,7 @@ impl<'de, V: Visitor<'de>> Visitor<'de> for StampLiteralKeyVisitor<V> {
         self.0.visit_bytes(v)
     }
 
-    fn visit_borrowed_bytes<E: de::Error>(
-        self,
-        v: &'de [u8],
-    ) -> std::result::Result<Self::Value, E> {
+    fn visit_borrowed_bytes<E: de::Error>(self, v: &'de [u8]) -> std::result::Result<Self::Value, E> {
         self.0.visit_borrowed_bytes(v)
     }
 
@@ -3522,10 +3434,13 @@ impl<'de, A: VariantAccess<'de>> VariantAccess<'de> for StrictVariantAccess<A> {
     where
         V: Visitor<'de>,
     {
-        self.0.tuple_variant(len, StrictVisitor {
-            inner: visitor,
-            reject_seq: false,
-        })
+        self.0.tuple_variant(
+            len,
+            StrictVisitor {
+                inner: visitor,
+                reject_seq: false,
+            },
+        )
     }
 
     fn struct_variant<V>(
@@ -3536,10 +3451,13 @@ impl<'de, A: VariantAccess<'de>> VariantAccess<'de> for StrictVariantAccess<A> {
     where
         V: Visitor<'de>,
     {
-        self.0.struct_variant(fields, StrictVisitor {
-            inner: visitor,
-            reject_seq: true,
-        })
+        self.0.struct_variant(
+            fields,
+            StrictVisitor {
+                inner: visitor,
+                reject_seq: true,
+            },
+        )
     }
 }
 
@@ -3660,7 +3578,8 @@ impl<'de, V: Visitor<'de>> Visitor<'de> for StrictVisitor<V> {
     }
 
     fn visit_some<D: Deserializer<'de>>(self, deserializer: D) -> std::result::Result<Self::Value, D::Error> {
-        self.inner.visit_some(StrictObjectStructDeserializer(deserializer))
+        self.inner
+            .visit_some(StrictObjectStructDeserializer(deserializer))
     }
 
     fn visit_unit<E: de::Error>(self) -> std::result::Result<Self::Value, E> {
@@ -3807,10 +3726,13 @@ impl<'de, D: Deserializer<'de>> Deserializer<'de> for StrictObjectStructDeserial
         name: &'static str,
         visitor: V,
     ) -> std::result::Result<V::Value, Self::Error> {
-        self.0.deserialize_newtype_struct(name, StrictVisitor {
-            inner: visitor,
-            reject_seq: false,
-        })
+        self.0.deserialize_newtype_struct(
+            name,
+            StrictVisitor {
+                inner: visitor,
+                reject_seq: false,
+            },
+        )
     }
 
     fn deserialize_seq<V: Visitor<'de>>(self, visitor: V) -> std::result::Result<V::Value, Self::Error> {
@@ -3825,10 +3747,13 @@ impl<'de, D: Deserializer<'de>> Deserializer<'de> for StrictObjectStructDeserial
         len: usize,
         visitor: V,
     ) -> std::result::Result<V::Value, Self::Error> {
-        self.0.deserialize_tuple(len, StrictVisitor {
-            inner: visitor,
-            reject_seq: false,
-        })
+        self.0.deserialize_tuple(
+            len,
+            StrictVisitor {
+                inner: visitor,
+                reject_seq: false,
+            },
+        )
     }
 
     fn deserialize_tuple_struct<V: Visitor<'de>>(
@@ -3837,10 +3762,14 @@ impl<'de, D: Deserializer<'de>> Deserializer<'de> for StrictObjectStructDeserial
         len: usize,
         visitor: V,
     ) -> std::result::Result<V::Value, Self::Error> {
-        self.0.deserialize_tuple_struct(name, len, StrictVisitor {
-            inner: visitor,
-            reject_seq: false,
-        })
+        self.0.deserialize_tuple_struct(
+            name,
+            len,
+            StrictVisitor {
+                inner: visitor,
+                reject_seq: false,
+            },
+        )
     }
 
     fn deserialize_map<V: Visitor<'de>>(self, visitor: V) -> std::result::Result<V::Value, Self::Error> {
@@ -3856,10 +3785,14 @@ impl<'de, D: Deserializer<'de>> Deserializer<'de> for StrictObjectStructDeserial
         fields: &'static [&'static str],
         visitor: V,
     ) -> std::result::Result<V::Value, Self::Error> {
-        self.0.deserialize_struct(name, fields, StrictVisitor {
-            inner: visitor,
-            reject_seq: true,
-        })
+        self.0.deserialize_struct(
+            name,
+            fields,
+            StrictVisitor {
+                inner: visitor,
+                reject_seq: true,
+            },
+        )
     }
 
     fn deserialize_enum<V: Visitor<'de>>(
@@ -3868,10 +3801,14 @@ impl<'de, D: Deserializer<'de>> Deserializer<'de> for StrictObjectStructDeserial
         variants: &'static [&'static str],
         visitor: V,
     ) -> std::result::Result<V::Value, Self::Error> {
-        self.0.deserialize_enum(name, variants, StrictVisitor {
-            inner: visitor,
-            reject_seq: false,
-        })
+        self.0.deserialize_enum(
+            name,
+            variants,
+            StrictVisitor {
+                inner: visitor,
+                reject_seq: false,
+            },
+        )
     }
 
     fn deserialize_identifier<V: Visitor<'de>>(
@@ -4104,10 +4041,7 @@ impl<'de> Deserialize<'de> for FiniteJsonF64 {
                 }
             }
 
-            fn visit_map<A: MapAccess<'de>>(
-                self,
-                mut map: A,
-            ) -> std::result::Result<Self::Value, A::Error> {
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> std::result::Result<Self::Value, A::Error> {
                 if !self.allow_buffered_number {
                     return Err(de::Error::invalid_type(Unexpected::Map, &"a finite f64 number"));
                 }
@@ -4507,7 +4441,9 @@ mod tests {
         // Valid self-closing root and populated root with XML declaration/BOM both succeed.
         let empty = response(StatusCode::OK, "application/xml", "<Retention/>");
         assert_eq!(
-            XmlResponseProcessor::<EmptyAllowed>::from_response(empty).await.unwrap(),
+            XmlResponseProcessor::<EmptyAllowed>::from_response(empty)
+                .await
+                .unwrap(),
             EmptyAllowed { value: None }
         );
 
@@ -4522,7 +4458,9 @@ mod tests {
             .unwrap()
             .into();
         assert_eq!(
-            XmlResponseProcessor::<EmptyAllowed>::from_response(bom_resp).await.unwrap(),
+            XmlResponseProcessor::<EmptyAllowed>::from_response(bom_resp)
+                .await
+                .unwrap(),
             EmptyAllowed {
                 value: Some("ok".to_string()),
             }
@@ -4740,11 +4678,10 @@ mod tests {
             )
             .unwrap()
             .into();
-        let parsed_list = BodyResponseProcessor::<crate::ops::bucket::ListObjectsV1Result>::from_response(
-            body_utf8_xml,
-        )
-        .await
-        .unwrap();
+        let parsed_list =
+            BodyResponseProcessor::<crate::ops::bucket::ListObjectsV1Result>::from_response(body_utf8_xml)
+                .await
+                .unwrap();
         assert_eq!(parsed_list.next_marker.as_deref(), Some("\u{00A3}"));
 
         // Valid namespace-qualified root, spaced attributes, valid DOCTYPE, legal predefined/numeric references,
@@ -4792,10 +4729,7 @@ mod tests {
             retention_xml_ns.mode,
             Some(crate::ops::object::retention::ObjectRetentionMode::Compliance)
         );
-        assert_eq!(
-            retention_xml_ns.retain_until_date.as_deref(),
-            Some("2030-01-01T00:00:00Z")
-        );
+        assert_eq!(retention_xml_ns.retain_until_date.as_deref(), Some("2030-01-01T00:00:00Z"));
 
         // XML error responses preserve service details for decimal, hex, and literal `xmlns:xml`
         // spellings, while invalid `xmlns:xml` bindings fall back cleanly to status-only ApiError.
@@ -4847,11 +4781,12 @@ mod tests {
             "<ListBucketSpacesResult xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\"><Prefix xsi:nil=\"\t\r\ntrue\n\"/><MaxKeys xsi:nil=\"&#9;1&#10;\"/></ListBucketSpacesResult>",
             "<ListBucketSpacesResult><Prefix p:nil=\" true \" xmlns:p=\"http://www.w3.org/2001/XMLSchema-instance\"/><MaxKeys nil:nil=\"&#x20;1&#x20;\" xmlns:nil=\"http://www.w3.org/2001/XMLSchema-instance\"/></ListBucketSpacesResult>",
         ] {
-            let spaces = XmlResponseProcessor::<crate::ops::agentic_bucket::ListBucketSpacesResult>::from_response(
-                response(StatusCode::OK, "application/xml", xsi_doc),
-            )
-            .await
-            .unwrap();
+            let spaces =
+                XmlResponseProcessor::<crate::ops::agentic_bucket::ListBucketSpacesResult>::from_response(
+                    response(StatusCode::OK, "application/xml", xsi_doc),
+                )
+                .await
+                .unwrap();
             assert_eq!(spaces.prefix, None, "doc={xsi_doc}");
             assert_eq!(spaces.max_keys, None, "doc={xsi_doc}");
         }
@@ -4887,17 +4822,14 @@ mod tests {
             "<ListBucketSpacesResult xmlns:p=\"urn:vendor\" p:nil=\"1\"><IsTruncated>true</IsTruncated><NextContinuationToken xmlns:p=\"http://www.w3.org/2001/XMLSchema-instance\">page-2</NextContinuationToken></ListBucketSpacesResult>",
             "<ListBucketSpacesResult xmlns:p=\"urn:vendor\" p:nil=\"true\"><IsTruncated>true</IsTruncated><NextContinuationToken xmlns:p=\"http://www.w3.org/2001/XMLSchema-instance\">page-2</NextContinuationToken></ListBucketSpacesResult>",
         ] {
-            let spaces = XmlResponseProcessor::<crate::ops::agentic_bucket::ListBucketSpacesResult>::from_response(
-                response(StatusCode::OK, "application/xml", shadowed_doc),
-            )
-            .await
-            .unwrap();
+            let spaces =
+                XmlResponseProcessor::<crate::ops::agentic_bucket::ListBucketSpacesResult>::from_response(
+                    response(StatusCode::OK, "application/xml", shadowed_doc),
+                )
+                .await
+                .unwrap();
             assert!(spaces.is_truncated, "doc={shadowed_doc}");
-            assert_eq!(
-                spaces.next_continuation_token.as_deref(),
-                Some("page-2"),
-                "doc={shadowed_doc}"
-            );
+            assert_eq!(spaces.next_continuation_token.as_deref(), Some("page-2"), "doc={shadowed_doc}");
         }
 
         // Neutralizing `xmlns:*="XSI_NS_URI"` leaves unrelated non-XSI `p:nil` lexical
@@ -5034,7 +4966,8 @@ mod tests {
         impl XmlRoot for MapCapturingRoot {
             const ROOT_TAG: &'static str = "MapCapturingRoot";
         }
-        let map_xml = "<MapCapturingRoot xmlns:p=\"http://www.w3.org/2001/XMLSchema-instance\" p:nil=\"true\"/>";
+        let map_xml =
+            "<MapCapturingRoot xmlns:p=\"http://www.w3.org/2001/XMLSchema-instance\" p:nil=\"true\"/>";
         let expected_map = std::collections::BTreeMap::from([
             ("@nil".to_string(), "true".to_string()),
             ("@xmlns:p".to_string(), XSI_NS_URI.to_string()),
@@ -5225,9 +5158,8 @@ mod tests {
             (FlagOrName::Flag(true), "yes".to_string()),
             (FlagOrName::Name("mode".to_string()), "manual".to_string()),
         ]);
-        let expected_counters = std::collections::BTreeMap::from([
-            (NumOrName::Name("alpha".to_string()), "one".to_string()),
-        ]);
+        let expected_counters =
+            std::collections::BTreeMap::from([(NumOrName::Name("alpha".to_string()), "one".to_string())]);
         for (doc, expected_prefix) in [(with_nil_xml, None), (without_nil_xml, Some("abc"))] {
             let xml_res = XmlResponseProcessor::<FallbackMapsRoot>::from_response(response(
                 StatusCode::OK,
@@ -5260,11 +5192,12 @@ mod tests {
             "<ListBucketSpacesResult xmlns:p=\"http://www.w3.org/2001/XMLSchema-instance\"><Extension xmlns:p=\"urn:vendor\"><A></A><B></B></Extension><MaxKeys p:nil=\" true \"/><Prefix p:nil=\"true\"/></ListBucketSpacesResult>",
             "<ListBucketSpacesResult xmlns:p=\"http://www.w3.org/2001/XMLSchema-instance\" xmlns:__ossify_xsi=\"urn:collision\"><Extension xmlns:p=\"urn:vendor\"><A></A><B></B></Extension><MaxKeys p:nil=\"&#x20;1&#x20;\"/><Prefix p:nil=\" true \"/></ListBucketSpacesResult>",
         ] {
-            let spaces = XmlResponseProcessor::<crate::ops::agentic_bucket::ListBucketSpacesResult>::from_response(
-                response(StatusCode::OK, "application/xml", ignored_subtree_doc),
-            )
-            .await
-            .unwrap();
+            let spaces =
+                XmlResponseProcessor::<crate::ops::agentic_bucket::ListBucketSpacesResult>::from_response(
+                    response(StatusCode::OK, "application/xml", ignored_subtree_doc),
+                )
+                .await
+                .unwrap();
             assert_eq!(spaces.max_keys, None, "doc={ignored_subtree_doc}");
             assert_eq!(spaces.prefix, None, "doc={ignored_subtree_doc}");
         }
@@ -5290,15 +5223,13 @@ mod tests {
                 "<Retention xmlns:a=\"urn:vendor\r\nx\" xmlns:b=\"urn:vendor&#32;x\" a:id=\"1\" b:id=\"2\"><Mode>GOVERNANCE</Mode></Retention>",
             ),
         ] {
-            let Err(Error::ApiError {
-                status_code,
-                message,
-            }) = XmlResponseProcessor::<crate::ops::object::retention::Retention>::from_response(response(
-                StatusCode::FORBIDDEN,
-                "application/xml",
-                dup_ws_err,
-            ))
-            .await
+            let Err(Error::ApiError { status_code, message }) =
+                XmlResponseProcessor::<crate::ops::object::retention::Retention>::from_response(response(
+                    StatusCode::FORBIDDEN,
+                    "application/xml",
+                    dup_ws_err,
+                ))
+                .await
             else {
                 panic!("expected ApiError for {dup_ws_err:?}");
             };
@@ -5360,7 +5291,9 @@ mod tests {
         ));
         let numeric_json = response(StatusCode::OK, "application/json", "1.25");
         assert_eq!(
-            BodyResponseProcessor::<f64>::from_response(numeric_json).await.unwrap(),
+            BodyResponseProcessor::<f64>::from_response(numeric_json)
+                .await
+                .unwrap(),
             1.25
         );
         let numeric_obj_only = response(StatusCode::OK, "application/json", "1.25");
@@ -5418,8 +5351,10 @@ mod tests {
         ));
         let list_vec_err = response(StatusCode::OK, "application/json; charset=utf-8", err_json);
         assert!(matches!(
-            JsonResponseProcessor::<crate::ops::vector_bucket::ListVectorsResult>::from_response(list_vec_err)
-                .await,
+            JsonResponseProcessor::<crate::ops::vector_bucket::ListVectorsResult>::from_response(
+                list_vec_err
+            )
+            .await,
             Err(Error::Other(_))
         ));
         let list_idx_err = response(StatusCode::OK, "application/json; charset=utf-8", err_json);
@@ -5434,24 +5369,40 @@ mod tests {
         // Unrelated JSON objects (even without Content-Type) must not silently decode as empty vector results,
         // while explicit empty arrays remain accepted.
         for body in [r#"{"unexpected":true}"#, r#"{}"#] {
-            let r1: reqwest::Response = Response::builder().status(StatusCode::OK).body(body).unwrap().into();
+            let r1: reqwest::Response = Response::builder()
+                .status(StatusCode::OK)
+                .body(body)
+                .unwrap()
+                .into();
             assert!(matches!(
                 JsonResponseProcessor::<crate::ops::vector_bucket::QueryVectorsResult>::from_response(r1)
                     .await,
                 Err(Error::InvalidJson(_))
             ));
-            let r2: reqwest::Response = Response::builder().status(StatusCode::OK).body(body).unwrap().into();
+            let r2: reqwest::Response = Response::builder()
+                .status(StatusCode::OK)
+                .body(body)
+                .unwrap()
+                .into();
             assert!(matches!(
                 JsonResponseProcessor::<crate::ops::vector_bucket::GetVectorsResult>::from_response(r2).await,
                 Err(Error::InvalidJson(_))
             ));
-            let r3: reqwest::Response = Response::builder().status(StatusCode::OK).body(body).unwrap().into();
+            let r3: reqwest::Response = Response::builder()
+                .status(StatusCode::OK)
+                .body(body)
+                .unwrap()
+                .into();
             assert!(matches!(
                 JsonResponseProcessor::<crate::ops::vector_bucket::ListVectorsResult>::from_response(r3)
                     .await,
                 Err(Error::InvalidJson(_))
             ));
-            let r4: reqwest::Response = Response::builder().status(StatusCode::OK).body(body).unwrap().into();
+            let r4: reqwest::Response = Response::builder()
+                .status(StatusCode::OK)
+                .body(body)
+                .unwrap()
+                .into();
             assert!(matches!(
                 JsonResponseProcessor::<crate::ops::vector_bucket::ListVectorIndexesResult>::from_response(
                     r4
@@ -5503,14 +5454,8 @@ mod tests {
         }
 
         let cases = [
-            (
-                "<?xml version=\"1.0\"?><Rule><Prefix>a\u{2028}b</Prefix></Rule>",
-                "a\u{2028}b",
-            ),
-            (
-                "<?xml version=\"1.0\"?><Rule><Prefix>a\u{0085}b</Prefix></Rule>",
-                "a\u{0085}b",
-            ),
+            ("<?xml version=\"1.0\"?><Rule><Prefix>a\u{2028}b</Prefix></Rule>", "a\u{2028}b"),
+            ("<?xml version=\"1.0\"?><Rule><Prefix>a\u{0085}b</Prefix></Rule>", "a\u{0085}b"),
             (
                 "<?xml version=\"1.0\"?><Rule><Prefix>a\r\u{0085}b</Prefix></Rule>",
                 "a\n\u{0085}b",
@@ -5554,13 +5499,17 @@ mod tests {
 
         let ok_empty = response(StatusCode::OK, "application/json", r#"{"items":[]}"#);
         assert_eq!(
-            JsonResponseProcessor::<Listing>::from_response(ok_empty).await.unwrap(),
+            JsonResponseProcessor::<Listing>::from_response(ok_empty)
+                .await
+                .unwrap(),
             Listing { items: vec![] }
         );
 
         let ok_null = response(StatusCode::OK, "application/json", r#"{"items":null}"#);
         assert_eq!(
-            JsonResponseProcessor::<Listing>::from_response(ok_null).await.unwrap(),
+            JsonResponseProcessor::<Listing>::from_response(ok_null)
+                .await
+                .unwrap(),
             Listing { items: vec![] }
         );
 
@@ -5766,11 +5715,8 @@ mod tests {
                 "bad_vb_log={bad_vb_log}"
             );
         }
-        let ok_vb_log_disabled = response(
-            StatusCode::OK,
-            "application/json",
-            r#"{"result":{"BucketLoggingStatus":{}}}"#,
-        );
+        let ok_vb_log_disabled =
+            response(StatusCode::OK, "application/json", r#"{"result":{"BucketLoggingStatus":{}}}"#);
         assert_eq!(
             JsonResponseProcessor::<UntaggedVectorLoggingEnvelope>::from_response(ok_vb_log_disabled)
                 .await
@@ -5864,10 +5810,7 @@ mod tests {
             UntaggedFusionHit::Hit(hit) => {
                 assert_eq!(hit.key, "doc-1");
                 assert_eq!(hit.score, Some(0.75));
-                assert_eq!(
-                    hit.metadata.as_ref().and_then(|m| m.get("tag")),
-                    Some(&serde_json::json!("a"))
-                );
+                assert_eq!(hit.metadata.as_ref().and_then(|m| m.get("tag")), Some(&serde_json::json!("a")));
             },
             other => panic!("expected Hit variant, got {other:?}"),
         }
@@ -5966,10 +5909,7 @@ mod tests {
             Some("v1")
         );
         assert_eq!(typed_keys.by_u64.get(&42).map(String::as_str), Some("v2"));
-        assert_eq!(
-            typed_keys.by_enum.get(&EnumMapKey::Alpha).map(String::as_str),
-            Some("v3")
-        );
+        assert_eq!(typed_keys.by_enum.get(&EnumMapKey::Alpha).map(String::as_str), Some("v3"));
         // Also simulate a custom map key deserialized via `deserialize_newtype_struct` whose
         // underlying deserializer delivers a `visit_map` (matching `Box<serde_json::value::RawValue>`
         // under `serde_json/raw_value`).
@@ -6067,22 +6007,16 @@ mod tests {
             .await
             .unwrap();
         assert!(payload_big.contains_key("payload"));
-        let raw_like_detail = JsonResponseProcessor::<
-            std::collections::BTreeMap<String, RawLikeKeyOrVal>,
-        >::from_response(response(
-            StatusCode::OK,
-            "application/json",
-            r#"{"detail":1e400}"#,
-        ))
-        .await;
-        let raw_like_payload = JsonResponseProcessor::<
-            std::collections::BTreeMap<String, RawLikeKeyOrVal>,
-        >::from_response(response(
-            StatusCode::OK,
-            "application/json",
-            r#"{"payload":1e400}"#,
-        ))
-        .await;
+        let raw_like_detail =
+            JsonResponseProcessor::<std::collections::BTreeMap<String, RawLikeKeyOrVal>>::from_response(
+                response(StatusCode::OK, "application/json", r#"{"detail":1e400}"#),
+            )
+            .await;
+        let raw_like_payload =
+            JsonResponseProcessor::<std::collections::BTreeMap<String, RawLikeKeyOrVal>>::from_response(
+                response(StatusCode::OK, "application/json", r#"{"payload":1e400}"#),
+            )
+            .await;
         #[derive(Debug)]
         struct RawLikeKeyOrVal(String);
         impl<'de> Deserialize<'de> for RawLikeKeyOrVal {
@@ -6181,32 +6115,26 @@ mod tests {
             .await
             .is_ok()
         );
-        assert!(
-            matches!(
-                JsonResponseProcessor::<crate::ops::vector_bucket::ListVectorsResult>::from_response(
-                    response(
-                        StatusCode::OK,
-                        "application/json",
-                        r#"{"Code":"AccessDenied","Message":"\uDEAD"}"#,
-                    ),
-                )
-                .await,
-                Err(Error::Other(msg)) if msg.contains("AccessDenied")
+        assert!(matches!(
+            JsonResponseProcessor::<crate::ops::vector_bucket::ListVectorsResult>::from_response(
+                response(
+                    StatusCode::OK,
+                    "application/json",
+                    r#"{"Code":"AccessDenied","Message":"\uDEAD"}"#,
+                ),
             )
-        );
-        assert!(
-            matches!(
-                JsonResponseProcessor::<crate::ops::vector_bucket::ListVectorsResult>::from_response(
-                    response(
-                        StatusCode::OK,
-                        "application/json",
-                        r#"{"vectors":[],"detail":"\uDEAG"}"#,
-                    ),
-                )
-                .await,
-                Err(Error::InvalidJson(_))
-            )
-        );
+            .await,
+            Err(Error::Other(msg)) if msg.contains("AccessDenied")
+        ));
+        assert!(matches!(
+            JsonResponseProcessor::<crate::ops::vector_bucket::ListVectorsResult>::from_response(response(
+                StatusCode::OK,
+                "application/json",
+                r#"{"vectors":[],"detail":"\uDEAG"}"#,
+            ),)
+            .await,
+            Err(Error::InvalidJson(_))
+        ));
         for bad_direct_score in [
             r#"{"vectors":[{"key":"doc-1","score":{"$serde_json::private::Number":"1.5"}}]}"#,
             r#"{"vectors":[{"key":"doc-1","score":{"$serde_json::private::Number":"1e+2"}}]}"#,
@@ -6242,7 +6170,8 @@ mod tests {
             r#"{"materialize_deletions_threshold":{"$serde_json::private::Number":"1e-2"}}"#,
         ] {
             assert!(
-                serde_json::from_str::<crate::ops::tables::lance::LanceTaskParams>(bad_direct_thresh).is_err(),
+                serde_json::from_str::<crate::ops::tables::lance::LanceTaskParams>(bad_direct_thresh)
+                    .is_err(),
                 "bad_direct_thresh={bad_direct_thresh}"
             );
             assert!(
@@ -6252,11 +6181,8 @@ mod tests {
             );
         }
         for prop_val in ["1.5", "1e+2", "1e-2", "1E2", "1e2", "1E-2"] {
-            let props_json = format!(
-                r#"{{"properties":{{"$serde_json::private::Number":"{prop_val}"}}}}"#
-            );
-            let meta: crate::ops::tables::table::IcebergMetadata =
-                serde_json::from_str(&props_json).unwrap();
+            let props_json = format!(r#"{{"properties":{{"$serde_json::private::Number":"{prop_val}"}}}}"#);
+            let meta: crate::ops::tables::table::IcebergMetadata = serde_json::from_str(&props_json).unwrap();
             assert_eq!(
                 meta.properties
                     .unwrap()
@@ -6271,11 +6197,8 @@ mod tests {
         );
 
         // Duplicate typed fields must be rejected instead of silently overwritten by an intermediate Value map.
-        let duplicate_field = response(
-            StatusCode::OK,
-            "application/json",
-            r#"{"items":["keep"],"items":null}"#,
-        );
+        let duplicate_field =
+            response(StatusCode::OK, "application/json", r#"{"items":["keep"],"items":null}"#);
         assert!(matches!(
             JsonResponseProcessor::<Listing>::from_response(duplicate_field).await,
             Err(Error::InvalidJson(_))

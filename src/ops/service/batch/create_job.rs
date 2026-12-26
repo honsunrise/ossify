@@ -121,7 +121,9 @@ mod tests {
             .body("<UpdateJobStatusResult><JobId>existing-job</JobId><Status>Cancelled</Status></UpdateJobStatusResult>")
             .unwrap()
             .into();
-        let err = <CreateJob as Ops>::Response::from_response(wrong).await.unwrap_err();
+        let err = <CreateJob as Ops>::Response::from_response(wrong)
+            .await
+            .unwrap_err();
         assert!(matches!(err, crate::Error::Other(_)), "unexpected error: {err:?}");
     }
 }

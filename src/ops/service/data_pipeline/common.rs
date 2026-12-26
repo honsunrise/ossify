@@ -49,9 +49,7 @@ impl DataPipelineNameParams {
     ) -> crate::Result<Self> {
         let data_pipeline_name = data_pipeline_name.into();
         if data_pipeline_name.is_empty() {
-            return Err(crate::Error::InvalidArgument(
-                "data_pipeline_name must not be empty".into(),
-            ));
+            return Err(crate::Error::InvalidArgument("data_pipeline_name must not be empty".into()));
         }
         Ok(Self {
             data_pipeline: OnlyKeyField,

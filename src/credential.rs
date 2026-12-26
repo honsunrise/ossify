@@ -177,7 +177,11 @@ fn validate_query_auth_options(options: &QueryAuthOptions) -> Result<()> {
     Ok(())
 }
 
-fn dedup_presign_query(query: &str, has_security_token: bool, has_additional_headers: bool) -> Result<String> {
+fn dedup_presign_query(
+    query: &str,
+    has_security_token: bool,
+    has_additional_headers: bool,
+) -> Result<String> {
     if query.is_empty() {
         return Ok(String::new());
     }
@@ -721,7 +725,8 @@ mod tests {
         let empty_sha = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
         let (default_hash, default_auth) = sign(None);
         let (custom_hash, custom_auth) = sign(Some(empty_sha));
-        let (padded_hash, padded_auth) = sign(Some("  e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  "));
+        let (padded_hash, padded_auth) =
+            sign(Some("  e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  "));
         assert_eq!(default_hash, UNSIGNED_PAYLOAD);
         assert_eq!(custom_hash, empty_sha);
         assert_eq!(padded_hash, empty_sha);
@@ -873,11 +878,17 @@ mod tests {
         for (query, options) in [
             (
                 None,
-                QueryAuthOptions::builder().x_oss_expires(60).version_id("").build(),
+                QueryAuthOptions::builder()
+                    .x_oss_expires(60)
+                    .version_id("")
+                    .build(),
             ),
             (
                 Some(&params),
-                QueryAuthOptions::builder().x_oss_expires(60).version_id("").build(),
+                QueryAuthOptions::builder()
+                    .x_oss_expires(60)
+                    .version_id("")
+                    .build(),
             ),
             (
                 None,

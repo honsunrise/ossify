@@ -117,9 +117,8 @@ impl SelectFrame {
         let type_bytes = [0, buf[1], buf[2], buf[3]];
         let frame_type = u32::from_be_bytes(type_bytes);
 
-        let payload_len = usize::try_from(u32::from_be_bytes([buf[4], buf[5], buf[6], buf[7]])).map_err(|_| {
-            Error::Other("select frame payload length exceeds platform address space".into())
-        })?;
+        let payload_len = usize::try_from(u32::from_be_bytes([buf[4], buf[5], buf[6], buf[7]]))
+            .map_err(|_| Error::Other("select frame payload length exceeds platform address space".into()))?;
         // header CRC at buf[8..12] — documented but not verified by SDKs.
 
         if payload_len < MIN_PAYLOAD_LEN {
@@ -629,11 +628,8 @@ mod tests {
             (ExpectedTerminalFrame::MetaEndCsv, csv_meta_frame.clone()),
             (ExpectedTerminalFrame::MetaEndJson, json_meta_frame.clone()),
         ] {
-            let mut stream = SelectFrameStream::with_expected_terminal(
-                futures::stream::iter([Ok(frame)]),
-                true,
-                expected,
-            );
+            let mut stream =
+                SelectFrameStream::with_expected_terminal(futures::stream::iter([Ok(frame)]), true, expected);
             assert!(matches!(stream.next().await, Some(Ok(_))));
             assert!(stream.next().await.is_none());
         }

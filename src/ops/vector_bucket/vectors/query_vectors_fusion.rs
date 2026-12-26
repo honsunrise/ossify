@@ -317,9 +317,7 @@ impl FusionRetrieverComponent {
     fn validate(&self) -> Result<()> {
         if let Some(weight) = self.weight {
             if !weight.is_finite() {
-                return Err(Error::InvalidArgument(
-                    "FusionRetrieverComponent weight must be finite".into(),
-                ));
+                return Err(Error::InvalidArgument("FusionRetrieverComponent weight must be finite".into()));
             }
         }
         self.retriever.validate()
@@ -829,8 +827,7 @@ mod tests {
     fn prepare_rejects_non_finite_floats_and_accepts_finite_values() {
         for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
             let single_vec = QueryVectorsFusion {
-                request: QueryVectorsFusionRequest::new("idx")
-                    .knn(FusionKnnQuery::new("v", vec![0.5, bad])),
+                request: QueryVectorsFusionRequest::new("idx").knn(FusionKnnQuery::new("v", vec![0.5, bad])),
             };
             assert!(matches!(single_vec.prepare(), Err(Error::InvalidArgument(_))));
 

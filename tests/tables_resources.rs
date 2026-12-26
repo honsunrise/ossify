@@ -443,8 +443,7 @@ async fn create_table_encodes_arn_and_nested_schema() -> Result<()> {
             .body(lit_env_json)
             .unwrap()
             .into();
-        let lit_env =
-            ossify::response::JsonResponseProcessor::<WrapperEnv>::from_response(lit_resp).await?;
+        let lit_env = ossify::response::JsonResponseProcessor::<WrapperEnv>::from_response(lit_resp).await?;
         let Wrapper::Field(lit_proc) = lit_env.result else {
             panic!("expected IcebergFieldType variant");
         };
@@ -502,9 +501,9 @@ async fn create_table_encodes_arn_and_nested_schema() -> Result<()> {
     }
     // Literal "0" is always preserved in standalone untagged; literal "-0" is preserved whenever
     // the linked serde_json version delivers genuine `-0` as an integer rather than a buffered map.
-    let Wrapper::Field(lit_zero) = serde_json::from_str(
-        r#"{"type":"variant","metadata":{"$serde_json::private::Number":"0"}}"#,
-    )? else {
+    let Wrapper::Field(lit_zero) =
+        serde_json::from_str(r#"{"type":"variant","metadata":{"$serde_json::private::Number":"0"}}"#)?
+    else {
         panic!("expected IcebergFieldType variant");
     };
     assert_eq!(
@@ -562,11 +561,9 @@ async fn create_table_encodes_arn_and_nested_schema() -> Result<()> {
     // numeric representation (including `-0` sign bit on serde_json versions that preserve `-0`,
     // matching top-level IcebergFieldType).
     use ossify::ops::tables::table::IcebergNestedType;
-    let top_neg_zero: IcebergFieldType =
-        serde_json::from_str(r#"{"type":"variant","metadata":-0}"#)?;
-    let nested_list_neg_zero: IcebergFieldType = serde_json::from_str(
-        r#"{"type":"list","element-id":1,"element":{"type":"variant","metadata":-0}}"#,
-    )?;
+    let top_neg_zero: IcebergFieldType = serde_json::from_str(r#"{"type":"variant","metadata":-0}"#)?;
+    let nested_list_neg_zero: IcebergFieldType =
+        serde_json::from_str(r#"{"type":"list","element-id":1,"element":{"type":"variant","metadata":-0}}"#)?;
     let nested_struct_neg_zero: IcebergFieldType = serde_json::from_str(
         r#"{"type":"struct","fields":[{"id":1,"name":"v","type":{"type":"variant","metadata":-0}}]}"#,
     )?;
@@ -1351,10 +1348,8 @@ async fn lance_submission_bodies_and_lance_error_shape() -> Result<()> {
 #[tokio::test]
 async fn list_tables_and_lance_tasks_reject_200_error_envelopes_and_xml() -> Result<()> {
     // 1. ListTables rejects HTTP 200 OSS JSON error envelope and HTTP 200 XML error.
-    let (addr, server) = start_server(json_response(
-        r#"{"Code":"InternalError","Message":"upstream failure"}"#,
-    ))
-    .await?;
+    let (addr, server) =
+        start_server(json_response(r#"{"Code":"InternalError","Message":"upstream failure"}"#)).await?;
     let client = test_client(addr)?;
     let err = client.list_tables(TABLE_BUCKET_ARN, None).await.unwrap_err();
     let _ = server.await??;
@@ -1452,10 +1447,7 @@ async fn list_tables_and_lance_tasks_reject_200_error_envelopes_and_xml() -> Res
         .get_lance_task_status(TABLE_BUCKET_ARN, "prod__documents", "task-1", None)
         .await?;
     let _ = server.await??;
-    assert_eq!(
-        future.task_info.status,
-        LanceTaskStatus::Other("queued_future".to_string())
-    );
+    assert_eq!(future.task_info.status, LanceTaskStatus::Other("queued_future".to_string()));
 
     // 3. DeleteLanceTask rejects HTTP 200 Lance error envelopes and contradictory 204 framing.
     let (addr, server) = start_server(json_response(
@@ -1481,10 +1473,8 @@ async fn list_tables_and_lance_tasks_reject_200_error_envelopes_and_xml() -> Res
     assert!(matches!(err, Error::Other(_)), "unexpected error: {err:?}");
 
     // 4. Tables mutation APIs (delete_table, rename_table) reject HTTP 200 JSON error bodies.
-    let (addr, server) = start_server(json_response(
-        r#"{"Code":"InternalError","Message":"upstream failure"}"#,
-    ))
-    .await?;
+    let (addr, server) =
+        start_server(json_response(r#"{"Code":"InternalError","Message":"upstream failure"}"#)).await?;
     let client = test_client(addr)?;
     let err = client
         .delete_table(TABLE_BUCKET_ARN, "prod", "orders", Some("v1"))
@@ -1493,10 +1483,8 @@ async fn list_tables_and_lance_tasks_reject_200_error_envelopes_and_xml() -> Res
     let _ = server.await??;
     assert!(matches!(err, Error::Other(_)), "unexpected error: {err:?}");
 
-    let (addr, server) = start_server(json_response(
-        r#"{"Code":"InternalError","Message":"upstream failure"}"#,
-    ))
-    .await?;
+    let (addr, server) =
+        start_server(json_response(r#"{"Code":"InternalError","Message":"upstream failure"}"#)).await?;
     let client = test_client(addr)?;
     let err = client
         .rename_table(

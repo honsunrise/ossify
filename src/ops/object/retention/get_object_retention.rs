@@ -154,8 +154,8 @@ mod tests {
 
     #[tokio::test]
     async fn response_processor_accepts_empty_retention_and_rejects_wrong_root() {
-        use http::{Response, StatusCode};
         use http::header::CONTENT_TYPE;
+        use http::{Response, StatusCode};
 
         use crate::response::ResponseProcessor;
 

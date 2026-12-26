@@ -49,9 +49,7 @@ impl PriorityQosParams {
 
     pub(crate) fn validate(&self) -> crate::Result<()> {
         if self.resource_pool.is_empty() {
-            return Err(crate::Error::InvalidArgument(
-                "resource_pool must not be empty".into(),
-            ));
+            return Err(crate::Error::InvalidArgument("resource_pool must not be empty".into()));
         }
         Ok(())
     }
@@ -77,9 +75,7 @@ impl RequesterPriorityQosParams {
 
     pub(crate) fn validate(&self) -> crate::Result<()> {
         if self.resource_pool.is_empty() {
-            return Err(crate::Error::InvalidArgument(
-                "resource_pool must not be empty".into(),
-            ));
+            return Err(crate::Error::InvalidArgument("resource_pool must not be empty".into()));
         }
         Ok(())
     }

@@ -317,8 +317,10 @@ impl SelectObjectOps for Client {
         if raw {
             Ok(chunks.map_ok(SelectFrame::Raw).err_into().left_stream())
         } else {
-            Ok(SelectFrameStream::with_expected_terminal(chunks, verify_crc, ExpectedTerminalFrame::End)
-                .right_stream())
+            Ok(
+                SelectFrameStream::with_expected_terminal(chunks, verify_crc, ExpectedTerminalFrame::End)
+                    .right_stream(),
+            )
         }
     }
 }
